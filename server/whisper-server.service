@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenAI-compatible Whisper server (faster-whisper, large-v3 + turbo)
+After=network-online.target nvidia-persistenced.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/whisper-server
+# Set to the private IP to serve on (VPN or LAN address); 127.0.0.1 is local only
+Environment=WHISPER_HOST=<server-ip>
+Environment=WHISPER_PORT=8770
+Environment=WHISPER_COMPUTE=int8_float16
+Environment=LD_LIBRARY_PATH=/home/ubuntu/whisper-server/venv/lib/python3.14/site-packages/nvidia/cublas/lib:/home/ubuntu/whisper-server/venv/lib/python3.14/site-packages/nvidia/cudnn/lib
+ExecStart=/home/ubuntu/whisper-server/venv/bin/python /home/ubuntu/whisper-server/whisper_server.py
+Restart=on-failure
+RestartSec=5
+# model load takes ~30 s; a VPN interface may appear a few seconds after boot
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

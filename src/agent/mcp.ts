@@ -6,6 +6,7 @@ import { runDoctor } from '../commands/doctor.js';
 import { runManifest } from '../commands/manifest.js';
 import { runPrompt } from '../commands/prompt.js';
 import { runRecord } from '../commands/record.js';
+import { runRecover } from '../commands/recover.js';
 import { runSources } from '../commands/sources.js';
 import { runTranscribe } from '../commands/transcribe.js';
 import { AgentContext } from './context.js';
@@ -90,8 +91,21 @@ export async function runMcpServer(): Promise<void> {
       runPrompt(a.file as string, { template: a.template as string }, ctx)
   );
 
+  register(
+    server,
+    'recmp3_recover',
+    {
+      dryRun: z.boolean().optional(),
+      last: z.number().optional(),
+    },
+    (a, ctx) =>
+      runRecover({ dryRun: a.dryRun as boolean, last: a.last as number }, ctx)
+  );
+
   register(server, 'recmp3_sources', {}, (_a, ctx) => runSources(ctx));
-  register(server, 'recmp3_doctor', {}, (_a, ctx) => runDoctor(ctx));
+  register(server, 'recmp3_doctor', {}, (_a, ctx) =>
+    runDoctor(ctx, { mic: false })
+  );
   register(server, 'recmp3_config_show', {}, (_a, ctx) => runConfigShow(ctx));
   register(server, 'recmp3_manifest', {}, (_a, ctx) => runManifest(ctx));
 

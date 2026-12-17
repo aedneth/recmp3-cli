@@ -9,14 +9,22 @@ A first-class tool for **both humans and terminal AI agents** — every interact
 fully non-interactive, JSON-emitting equivalent, plus a built-in MCP server.
 
 ```
-recmp3 record --name "my standup"
-recmp3 prompt standup.wav --template claude-code | pbcopy
+recmp3                      # record, transcribe live while you talk, save, copy
+recmp3 transcribe last      # re-transcribe the newest recording from any directory
+recmp3 --system             # capture what you hear (videos, calls) instead of the mic
 ```
+
+`recmp3` with no arguments is the whole daily flow: press Enter and the text is in your
+clipboard about a second later. Everything is saved to disk as it goes, so a freeze or a
+power cut costs you at most the last few seconds (see [`recover`](#recmp3-recover)).
 
 ## What it does
 
 - **Records** audio with pause/resume using an Ink TUI (runs in your current terminal — no popup windows)
-- **Transcribes** via Groq `whisper-large-v3-turbo` (or OpenAI Whisper)
+- **Transcribes live**: voice activity detection (Silero v5, pure TypeScript, no native deps) cuts the audio into phrases, and each phrase is transcribed while you speak. Silence is never sent, so Whisper cannot invent text on it
+- **Fails over** between a self-hosted Whisper server, Groq `whisper-large-v3` / `-turbo` and OpenAI, parking an endpoint whose quota ran out
+- **Cleans up** the text: vocabulary replacement, a safe LLM polish (raw text always kept next to it), clipboard on stop
+- **Protects your recordings**: the WAV header is refreshed every 2 s and the running transcript is journaled to `<name>.partial.txt`
 - **Formats** output with 7 developer templates: `claude-code`, `prd`, `bug`, `meeting-notes`, `todo`, `commit-message`, `raw`
 - **Cross-platform:** Linux (PulseAudio/PipeWire), macOS (AVFoundation), Windows (DirectShow)
 - **Agent-native:** global `--json` envelopes, `--yes`, deterministic exit codes, stdin/stdout piping, a discoverable `manifest`, and an MCP server — see [Agent & scripting use](#agent--scripting-use)
@@ -57,7 +65,9 @@ recmp3 doctor
 
 ## Commands
 
-### `recmp3 record`
+### `recmp3` / `recmp3 record`
+
+Bare `recmp3` is the same as `recmp3 record`: record, transcribe live, polish, save, copy.
 
 ```
 recmp3 record [options]
@@ -70,6 +80,9 @@ Options:
   --provider <name>        Override provider (groq, openai, local-whisper)
   --lang <code>            Force language code (e.g. es, en)
   --source <id>            Audio source id, or "auto" for the best physical mic
+  --system                 Record system audio: the monitor of the current default output
+  --raw                    Skip the polish pass (the raw Whisper text is always kept anyway)
+  --legacy                 Old record-then-transcribe path
   --duration <seconds>     Headless: record N seconds then stop (no TUI)
   --no-tui                 Force headless capture (record until Ctrl+C)
   --no-copy / --no-print   Don't copy / don't print the transcript
@@ -88,11 +101,46 @@ Controls while recording:
 
 ### `recmp3 transcribe <file>`
 
-Transcribe an existing audio file. Outputs transcript text to stdout (pipeable).
+Transcribe an existing recording phrase by phrase. `<file>` can be a path, a recording name
+(`rec-2026-12-17_09-30-00`, with or without extension), `last`, or `-` for stdin. Names and
+`last` resolve against the recordings directory, so it works from any folder. The text is
+copied to the clipboard by default (`--no-copy` to opt out) and printed to stdout.
 
 ```bash
-recmp3 transcribe meeting.wav --template prd > meeting-prd.md
+recmp3 transcribe last
+recmp3 transcribe rec-2026-12-17_09-30-00 --no-copy
+recmp3 transcribe meeting.wav | recmp3 prompt - --template prd
 ```
+
+An earlier transcript is never destroyed: re-transcribing moves it to `<name>.prev.txt`.
+
+### `recmp3 recover`
+
+Finds recordings in the recordings directory that have audio but no `.txt`, or a leftover
+`.partial.txt` (the session was interrupted), repairs a stale WAV header and transcribes them
+with the same live path. If transcription fails, the partial text is kept as the transcript.
+
+```bash
+recmp3 recover --dry-run     # list what would be recovered
+recmp3 recover --last 3      # only the newest three
+recmp3 recover               # all of them
+```
+
+### `recmp3 calibrate`
+
+Fixes the most common cause of bad transcripts: a saturated microphone. Speak normally for
+5 seconds; recmp3 sets the volume of **that source only** (so headsets are unaffected) such
+that speech peaks land near -6 dBFS, and stores the result in `audio.calibration[<source>]`.
+
+```bash
+recmp3 calibrate              # listen, set the source volume, save
+recmp3 calibrate --dry-run    # measure and show the change, apply nothing
+```
+
+Linux (PulseAudio/PipeWire) only sets the volume (`pactl set-source-volume`); on macOS and
+Windows it reports the levels and what to change. If the sample was clipping, the first run is
+a step down: run it again to fine-tune. If it still clips, the analog mic boost is too high
+(`alsamixer`). The command prints the exact undo.
 
 ### `recmp3 prompt <file>`
 
@@ -116,7 +164,17 @@ recmp3 sources --json
 
 ### `recmp3 doctor`
 
-Run 8 system checks: Node version, platform support, ffmpeg version, audio backend, config file, API key, provider connectivity, and recordings directory.
+Run system checks: Node version, platform support, ffmpeg version, audio backend, config file, API key, provider connectivity, a **3-second microphone check** and the recordings directory.
+
+The microphone check records 3 s from the resolved source and reports the noise floor, the clipping percentage and the peak (plus the Pulse source volume on Linux). Above 0.5 % clipping or a floor above -35 dBFS it warns and suggests lowering that source, for example:
+
+```
+! Microphone (3 s sample)  alsa_input.pci-… · floor -39 dBFS · peak -28 dBFS · clipping 0.0 % · volume 50 %
+    clipping 12.0 % (limit 0.5 %): the input is too hot
+    lower this source only (headsets are unaffected): pactl set-source-volume alsa_input.pci-… 32%  — or run: recmp3 calibrate
+```
+
+`recmp3 doctor --no-mic` skips the sample.
 
 ### `recmp3 config`
 
@@ -159,7 +217,7 @@ recmp3 manifest --json
 ```
 
 Tools: `recmp3_transcribe`, `recmp3_prompt`, `recmp3_sources`, `recmp3_doctor`,
-`recmp3_config_show`, `recmp3_record`, `recmp3_manifest`.
+`recmp3_config_show`, `recmp3_record`, `recmp3_recover`, `recmp3_manifest`.
 
 ### Local, no-upload transcription
 
@@ -171,19 +229,21 @@ recmp3 transcribe clip.wav --provider local-whisper --json
 
 ## Use Cases
 
-### Transcribe Instagram reels, TikToks, or any system audio (`recwatch`)
+### Transcribe reels, TikToks, videos or calls (`--system`)
 
-Capture the audio your speakers are playing — useful for transcribing reels, TikToks, YouTube clips, podcasts, or any video in your browser without re-recording with the mic. Linux + PulseAudio/PipeWire only; the source name below is the monitor of your default output sink (find yours via `recmp3 sources` or `pactl list short sources`).
+`--system` records what you hear instead of the microphone. It resolves the **monitor of the
+current default output** each time you run it, so it follows headphones, HDMI and Bluetooth
+switches with nothing hard-coded. Linux (PulseAudio/PipeWire) only; on macOS and Windows pass
+`--source` with a loopback device. Language is auto-detected (a video is rarely in your
+language).
 
 ```bash
-alias recwatch='RECMP3_SOURCE="alsa_output.platform-avs_hdaudio.0.stereo-fallback.monitor" recmp3 record --transcribe -y'
+alias recwatch='recmp3 record --system'
 ```
 
-1. Add the alias above to `~/.bashrc` and `source ~/.bashrc`.
-2. Open the Instagram reel / TikTok / video in your browser.
-3. Run `recwatch` — it starts recording your system audio output.
-4. Watch the video; the audio plays through your speakers and is captured.
-5. Press `s` to stop → auto-transcribes via Groq Whisper → transcript prints to terminal and is copied to your clipboard.
+1. Add the alias to `~/.bashrc`.
+2. Open the video, run `recwatch`, watch it.
+3. Press Enter: the transcript is printed and copied.
 
 ## Configuration
 
@@ -191,6 +251,54 @@ Config file location:
 - Linux: `~/.config/recmp3/config.json`
 - macOS: `~/Library/Preferences/recmp3/config.json`
 - Windows: `%APPDATA%\recmp3\config.json`
+
+### Vocabulary
+
+Names and terms Whisper keeps getting wrong go in `vocabulary.txt` next to `config.json`
+(`~/.config/recmp3/vocabulary.txt` on Linux), one per line. They steer Whisper through its
+prompt and drive a deterministic replacement pass. After a colon, list the known
+mishearings; those are always replaced by the term. `#` starts a comment.
+
+```
+Skylance
+Claude Code: cloud code, clod code
+Norvex: norvex, norbex   # brand
+```
+
+You can also list terms under `transcription.vocabulary` in the config file.
+
+### Self-hosted Whisper server (optional)
+
+A faster-whisper server on a GPU box (OpenAI-compatible, no quota, audio stays on your
+network) goes first in the endpoint order; Groq and OpenAI are the fallbacks. Setup and
+runbook: [`docs/homelab-server.md`](docs/homelab-server.md). The server listens on the address
+in the `WHISPER_HOST` environment variable (default `127.0.0.1`, port `WHISPER_PORT`, default
+8770); set it to a private interface, never a public one. Point recmp3 at it:
+
+```json
+"provider": {
+  "server": {
+    "baseUrl": "http://<server-ip>:8770/v1",
+    "model": "Systran/faster-whisper-large-v3"
+  }
+}
+```
+
+Set `"preferred": false` to keep it as a fallback instead. The server is optional: Groq or
+OpenAI alone still works.
+
+### Polish
+
+After transcription, a polish pass fixes punctuation, accents, cut words and vocabulary. It is
+constrained: a deterministic vocabulary stage always runs offline, and the LLM stage only makes
+changes that pass a diff-level guard (no invented names, no markdown). **The raw Whisper text is
+always kept** as `<name>.raw.txt` when polish changed anything.
+
+- Off for one run: `--raw`
+- Off for good: `recmp3 config set transcription.polish.enabled false` (the vocabulary stage still runs)
+- The LLM stage runs on Groq (same key as transcription); without a key, or above `transcription.polish.maxChars`, only the vocabulary stage runs.
+
+### Environment variables
 
 Environment variables override config file values:
 
@@ -219,7 +327,7 @@ Environment variables override config file values:
 | OpenAI | `whisper-1` | 25 MB | yes |
 | local-whisper | whisper.cpp GGML model | unlimited | **no (on-device)** |
 
-Audio is captured as WAV 16kHz mono (~1 MB/min), so the 25 MB limit covers ~25 minutes per recording. Longer recordings are chunked automatically.
+Audio is captured as WAV 16kHz mono (~2 MB/min). The live path sends short phrases, so there is no file-size ceiling; the legacy whole-file path (`--legacy`) chunks recordings over the provider limit automatically. Groq's free tier allows about 100 requests per day per model, which the endpoint failover accounts for.
 
 ## Roadmap
 
@@ -228,9 +336,8 @@ Audio is captured as WAV 16kHz mono (~1 MB/min), so the 25 MB limit covers ~25 m
 | v0.1.0 | Core TUI recorder + Groq/OpenAI transcription | ✅ shipped |
 | v0.2.0 | Agent-native: `--json`, MCP server, local Whisper, keychain | ✅ shipped |
 | v1.0.0 | Source auto-detection, graceful MCP shutdown, stable CLI + exit-code contract | ✅ shipped |
-| v1.1.0 | Streaming transcription, real-time waveform display | planned |
-| v1.2.0 | Multi-segment smart chunking, speaker diarization | planned |
-| v2.0.0 | Plugin SDK for custom providers and templates | planned |
+| v2.0.0 | Live phrase-by-phrase transcription, VAD, server/Groq failover, safe polish, `recover`, `calibrate`, `--system` | in review |
+| later | Speaker diarization, plugin SDK for custom providers and templates | planned |
 
 ## Development
 

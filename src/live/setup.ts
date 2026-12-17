@@ -1,0 +1,100 @@
+import { getApiKey } from '../config/load.js';
+import type { RecmpConfig } from '../config/schema.js';
+import { ConfigError } from '../errors.js';
+import type { Endpoint } from './engine.js';
+import { loadVocabulary } from './vocabulary.js';
+
+const GROQ = 'https://api.groq.com/openai/v1';
+
+/**
+ * Transcription endpoints in priority order. A self-hosted OpenAI-compatible
+ * server (`provider.server`, e.g. faster-whisper on your own GPU) goes first
+ * when configured; the cloud provider is the fallback.
+ */
+export async function buildEndpoints(
+  config: RecmpConfig,
+  providerOverride?: string
+): Promise<Endpoint[]> {
+  const eps: Endpoint[] = [];
+  const which = providerOverride ?? config.provider.default;
+  const server = config.provider.server;
+  // The self-hosted server leads unless a cloud provider was asked for explicitly.
+  if (server?.baseUrl && server.preferred !== false && !providerOverride) {
+    eps.push({
+      name: 'server',
+      baseUrl: server.baseUrl,
+      model: server.model,
+      timeoutMs: server.timeoutMs ?? 15_000,
+    });
+  }
+
+  const groqKey = await getApiKey('groq');
+  if (groqKey && which !== 'openai') {
+    eps.push({
+      name: 'groq',
+      baseUrl: config.provider.groq?.baseUrl ?? GROQ,
+      model: config.provider.groq?.model ?? 'whisper-large-v3', // eval 17-12: 8.4% vs 13.7% WER, 5 vs 57 invented words
+      apiKey: groqKey,
+      timeoutMs: config.provider.groq?.timeoutMs,
+    });
+    // Groq counts its daily quota per model: large-v3 is a second, independent budget.
+    const first = eps[eps.length - 1];
+    const second =
+      first.model === 'whisper-large-v3'
+        ? 'whisper-large-v3-turbo'
+        : 'whisper-large-v3';
+    eps.push({ ...first, model: second });
+  }
+  if (which === 'openai' || eps.length === 0) {
+    const key = await getApiKey('openai');
+    if (key) {
+      eps.push({
+        name: 'openai',
+        baseUrl: config.provider.openai?.baseUrl ?? 'https://api.openai.com/v1',
+        model: config.provider.openai?.model ?? 'whisper-1',
+        apiKey: key,
+        timeoutMs: config.provider.openai?.timeoutMs,
+      });
+    }
+  }
+  if (eps.length === 0) {
+    throw new ConfigError(
+      'No transcription endpoint available. Run: recmp3 config set-key groq --key <key>'
+    );
+  }
+  return eps;
+}
+
+/** `auto` (or empty) means detect; anything else is an ISO code. */
+export function resolveLanguage(
+  cli: string | undefined,
+  config: RecmpConfig
+): string | undefined {
+  const l = cli ?? config.transcription.defaultLanguage;
+  return !l || l === 'auto' ? undefined : l;
+}
+
+export function vocabulary(config: RecmpConfig): string[] {
+  return loadVocabulary(config.transcription.vocabulary);
+}
+
+export async function polishKey(): Promise<string | undefined> {
+  return getApiKey('groq');
+}
+
+/**
+ * Phrase length policy. A self-hosted server has no quota, so phrases stay short
+ * (faster live text). Cloud quotas are counted per request, so phrases are longer
+ * (fewer requests) while staying far below the long-form length where Whisper
+ * starts cutting words.
+ */
+export function segmenterOptions(endpoints: Endpoint[]): {
+  minSec: number;
+  targetSec?: number;
+  maxSec: number;
+} {
+  // Phase 2 eval: server 3.5/20 s (6.9 % WER, 5 req/min), cloud 12/18/26 s (2.7 req/min).
+  return endpoints[0]?.name === 'server'
+    ? { minSec: 3.5, maxSec: 20 }
+    : { minSec: 12, targetSec: 18, maxSec: 26 };
+}

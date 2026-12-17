@@ -295,7 +295,8 @@ export async function runConfigSetKey(
     value = (await readStdinText()).trim();
   }
   if (!value) value = process.env[ENV_VAR[provider]];
-  if (!value) {
+  const secret = value;
+  if (!secret) {
     throw new InputError(
       'No key provided. Use --key, pipe it on stdin, or set the *_API_KEY env var.'
     );
@@ -307,13 +308,13 @@ export async function runConfigSetKey(
     );
   }
 
-  await setSecret(ENV_VAR[provider], value);
+  await setSecret(ENV_VAR[provider], secret);
   ctx.ok(
     'config set-key',
     { provider, stored: true, backend: 'keychain' },
     () =>
       console.log(
-        `${pc.green('✓')} Stored ${ENV_VAR[provider]} in the OS keychain (${redactKey(value!)})`
+        `${pc.green('✓')} Stored ${ENV_VAR[provider]} in the OS keychain (${redactKey(secret)})`
       )
   );
 }

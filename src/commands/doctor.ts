@@ -2,29 +2,40 @@ import { existsSync } from 'node:fs';
 import pc from 'picocolors';
 import type { AgentContext } from '../agent/context.js';
 import { checkFfmpegVersion, supportsInputFormat } from '../audio/ffmpeg.js';
-import { getApiKey, loadConfig } from '../config/load.js';
+import { getApiKey, loadConfig, recordingDirOf } from '../config/load.js';
 import { configFilePath } from '../config/paths.js';
 import type { RecmpConfig } from '../config/schema.js';
 import { redactKey } from '../log.js';
+import { micCheck } from './mic-check.js';
 
 interface Check {
   label: string;
   ok: boolean;
   detail?: string;
   hint?: string;
+  /** Advice that should not fail the run (shown as "!"). */
+  warn?: boolean;
+  data?: unknown;
 }
 
 function printCheck(check: Check) {
-  const icon = check.ok ? pc.green('✓') : pc.red('✗');
+  const icon = check.warn
+    ? pc.yellow('!')
+    : check.ok
+      ? pc.green('✓')
+      : pc.red('✗');
   const label = pc.bold(check.label.padEnd(30));
   const detail = check.detail ? pc.gray(check.detail) : '';
   console.log(`  ${icon} ${label} ${detail}`);
-  if (!check.ok && check.hint) {
+  if ((!check.ok || check.warn) && check.hint) {
     console.log(`    ${pc.yellow('→')} ${pc.yellow(check.hint)}`);
   }
 }
 
-export async function runDoctor(ctx: AgentContext): Promise<void> {
+export async function runDoctor(
+  ctx: AgentContext,
+  opts: { mic?: boolean } = {}
+): Promise<void> {
   const checks: Check[] = [];
 
   // 1. Node version
@@ -139,7 +150,7 @@ export async function runDoctor(ctx: AgentContext): Promise<void> {
         label: `Provider: ${providerName}`,
         ok: keyOk,
         detail: keyOk
-          ? `API key set (${redactKey(apiKey!)})`
+          ? `API key set (${redactKey(apiKey ?? '')})`
           : 'API key not set',
         hint: keyOk
           ? undefined
@@ -175,11 +186,16 @@ export async function runDoctor(ctx: AgentContext): Promise<void> {
       }
     }
 
-    // 9. Recordings directory
+    // 9. Microphone: 3 s sample, noise floor, clipping, peak, source volume.
+    if (opts.mic !== false && ffmpegCheck.meets) {
+      checks.push(await micCheckEntry(config));
+    }
+
+    // 10. Recordings directory
     checks.push({
       label: 'Recordings directory',
       ok: true,
-      detail: config.output.recordingDir!,
+      detail: recordingDirOf(config),
     });
   }
 
@@ -203,4 +219,49 @@ export async function runDoctor(ctx: AgentContext): Promise<void> {
   });
 
   if (!allOk) process.exitCode = 1;
+}
+
+async function micCheckEntry(config: RecmpConfig): Promise<Check> {
+  const label = 'Microphone (3 s sample)';
+  try {
+    const r = await micCheck(config);
+    const { stats } = r;
+    const detail = `${r.pulse?.source ?? r.source} · floor ${stats.noiseFloorDb.toFixed(0)} dBFS · peak ${stats.peakDb.toFixed(0)} dBFS · clipping ${stats.clippingPct.toFixed(1)} %${r.pulse ? ` · volume ${r.pulse.pct} %${r.pulse.muted ? ' (MUTED)' : ''}` : ''}`;
+    const hints: string[] = [];
+    if (r.pulse?.muted) hints.push('The source is muted: unmute it.');
+    if (stats.peakDb < -70 && !r.pulse?.muted)
+      hints.push('No signal at all: wrong source, or the mic is disconnected.');
+    hints.push(...r.advice.problems);
+    if (r.fixCommand)
+      hints.push(
+        `lower this source only (headsets are unaffected): ${r.fixCommand}  — or run: recmp3 calibrate`
+      );
+    else if (r.advice.level === 'warn' && !r.pulse)
+      hints.push(
+        'lower the input level in your OS sound settings, or run: recmp3 calibrate'
+      );
+    return {
+      label,
+      ok: true,
+      warn: hints.length > 0,
+      detail,
+      hint: hints.join('\n      '),
+      data: {
+        source: r.pulse?.source ?? r.source,
+        ...stats,
+        volumePct: r.pulse?.pct,
+        muted: r.pulse?.muted,
+        suggestedPct: r.suggestedPct,
+        fixCommand: r.fixCommand,
+      },
+    };
+  } catch (err: unknown) {
+    return {
+      label,
+      ok: true,
+      warn: true,
+      detail: 'could not record a sample',
+      hint: err instanceof Error ? err.message.split('\n')[0] : String(err),
+    };
+  }
 }

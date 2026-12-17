@@ -3,6 +3,7 @@ import pc from 'picocolors';
 import { AgentContext } from './agent/context.js';
 import { runMcpServer } from './agent/mcp.js';
 import { toErrorPayload } from './agent/output.js';
+import { runCalibrate } from './commands/calibrate.js';
 import {
   runConfigInit,
   runConfigPath,
@@ -14,12 +15,13 @@ import { runDoctor } from './commands/doctor.js';
 import { runManifest } from './commands/manifest.js';
 import { listTemplates, runPrompt } from './commands/prompt.js';
 import { runRecord } from './commands/record.js';
+import { runRecover } from './commands/recover.js';
 import { runSources } from './commands/sources.js';
 import { runTranscribe } from './commands/transcribe.js';
 import { ExitCode, RecmpError } from './errors.js';
 import { initLogger } from './log.js';
 
-const VERSION = '1.0.0';
+const VERSION = '2.0.0';
 
 const program = new Command();
 
@@ -49,9 +51,9 @@ program
     ctx = AgentContext.fromGlobals(opts);
   });
 
-// Default action: recmp3 → recmp3 record
+// Default action: recmp3 → record, transcribe live, polish, copy.
 program.action(async () => {
-  await handleError('record', () => runRecord({}, ctx));
+  await handleError('record', () => runRecord({ transcribe: true }, ctx));
 });
 
 // record command
@@ -60,7 +62,14 @@ program
   .description('Record audio from your microphone')
   .option('-n, --name <name>', 'Output filename stem (e.g. "my-idea")')
   .option('-o, --out <dir>', 'Output directory')
-  .option('-t, --transcribe', 'Transcribe immediately after recording')
+  .option('-t, --transcribe', 'Transcribe while recording (default)')
+  .option('--no-transcribe', 'Only record audio')
+  .option(
+    '--system',
+    'Record what the computer is playing (default output monitor)'
+  )
+  .option('--raw', 'Skip the polish pass (Whisper text as is)')
+  .option('--legacy', 'Use the old record-then-transcribe path')
   .option('--mp3', 'Save as MP3 instead of WAV (post-processing)')
   .option(
     '--provider <name>',
@@ -96,15 +105,50 @@ program
 // transcribe command
 program
   .command('transcribe <file>')
-  .description('Transcribe an existing audio file ("-" reads audio from stdin)')
+  .description(
+    'Transcribe an audio file from any directory: a path, a recording name (rec-…), "last", or "-" for stdin'
+  )
+  .option('--raw', 'Skip the polish pass')
+  .option('--legacy', 'Use the old whole-file path')
   .option(
     '--provider <name>',
     'Override provider (groq, openai, local-whisper)'
   )
   .option('--lang <code>', 'Force language code')
-  .option('--copy', 'Copy transcript to clipboard')
+  .option('--copy', 'Copy transcript to clipboard (default)')
+  .option('--no-copy', 'Do not copy transcript to clipboard')
   .action(async (file, opts) => {
     await handleError('transcribe', () => runTranscribe(file, opts, ctx));
+  });
+
+// calibrate command
+program
+  .command('calibrate')
+  .description(
+    'Speak for 5 s and set this mic source volume so speech peaks near -6 dBFS (Linux; elsewhere it only reports)'
+  )
+  .option('--source <id>', 'Source to calibrate (default: the configured one)')
+  .option('--seconds <n>', 'How long to listen (2-30)', '5')
+  .option('--target <dbfs>', 'Target speech peak in dBFS', '-6')
+  .option('--dry-run', 'Measure and show the change without applying it')
+  .action(async (opts) => {
+    await handleError('calibrate', () => runCalibrate(opts, ctx));
+  });
+
+// recover command
+program
+  .command('recover')
+  .description(
+    'Transcribe recordings left without a transcript (interrupted sessions), keeping partial text'
+  )
+  .option('--dry-run', 'List what would be recovered, change nothing')
+  .option('--last <n>', 'Only the newest N recordings')
+  .option('--dir <path>', 'Recordings directory (default: the configured one)')
+  .option('--raw', 'Skip the polish pass')
+  .option('--lang <code>', 'Force language code')
+  .option('--provider <name>', 'Override provider (groq, openai)')
+  .action(async (opts) => {
+    await handleError('recover', () => runRecover(opts, ctx));
   });
 
 // sources command
@@ -173,8 +217,9 @@ configCmd
 program
   .command('doctor')
   .description('Run preflight checks to verify your setup')
-  .action(async () => {
-    await handleError('doctor', () => runDoctor(ctx));
+  .option('--no-mic', 'Skip the 3 s microphone check')
+  .action(async (opts) => {
+    await handleError('doctor', () => runDoctor(ctx, { mic: opts.mic }));
   });
 
 // prompt command

@@ -2,6 +2,39 @@
 
 All notable changes are documented here. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] — 2026-12-17
+
+Live transcription. `recmp3` now transcribes while you speak and has the text in your clipboard about a second after you stop. Plan and measurements: [`docs/PLAN-v2.md`](docs/PLAN-v2.md).
+
+### Added
+
+- **Live path** (default for `recmp3` / `recmp3 record`): one ffmpeg PCM stream, Silero v5 voice activity detection in pure TypeScript (energy VAD fallback), phrase policy with pause-aware cuts, parallel transcription with a vocabulary-and-context prompt, cleanup filters for Whisper hallucinations on silence.
+- **Endpoint failover**: self-hosted faster-whisper server (`provider.server`, see `docs/homelab-server.md`), then Groq `whisper-large-v3` and `-turbo` as independent quotas, then OpenAI; an endpoint whose quota is exhausted is parked.
+- **TUI**: scrolling waveform coloured by speech, level meter with clipping and no-audio warnings, live text with the pending phrase dimmed, real terminal width with a narrow layout.
+- **`recmp3 transcribe last | <name> | <path>`** works from any directory, copies by default and keeps the previous transcript as `.prev.*`.
+- **`recmp3 recover [--dry-run] [--last N]`** (and the `recmp3_recover` MCP tool): transcribes recordings with no transcript or a leftover `.partial.txt`, repairing a stale WAV header, keeping partial text on failure.
+- **`recmp3 calibrate`**: set one Pulse/PipeWire source's volume so speech peaks near -6 dBFS; stores `audio.calibration[source]`. Report only on macOS and Windows.
+- **Mic check in `recmp3 doctor`**: 3 s sample with noise floor, clipping and peak, and a fix suggestion above 0.5 % clipping or -35 dBFS floor. `--no-mic` skips it.
+- **`--system`** records the monitor of the current default output (replaces hard-coded `recwatch` sinks).
+- **Vocabulary file** `vocabulary.txt` with `Term: mishearing, other` lines.
+- **Safe polish**: deterministic vocabulary stage plus an LLM stage behind a diff-level guard; raw text always saved as `.raw.txt`. `--raw` skips it.
+- **Durability**: the WAV header is refreshed every 2 s; the running transcript is journaled to `<name>.partial.txt`.
+
+### Fixed
+
+- A 6 s recording held about 1 s of audio: ffmpeg's default Pulse fragment delayed the first PCM by about 5 s. The live path now uses `-fragment_size 2048` and the timer matches wall-clock.
+- The TUI box rendered 40 columns wide in pseudo-terminals reporting no width, and the header overlapped.
+- The badge said COPIADO even with `--no-copy` or no text; it now says COPIADO, LISTO or "sin voz detectada".
+- A project's dotenv file in the current directory is no longer loaded by the installed CLI (only with `RECMP3_DEV=1`).
+
+### Security
+
+- Dependencies upgraded so `npm audit` reports 0 vulnerabilities: `@modelcontextprotocol/sdk` 1.32, `zod` 4.6 and `vitest` 4.1.12 (plus transitive fixes).
+
+### Unchanged
+
+- `--legacy`, headless (`--duration`, `--no-tui`), `--json`, the MCP server and exit codes behave as in 1.0.0.
+
 ## [1.0.0] — 2026-06-03
 
 First stable release. The agent-native, local-first feature set introduced across 0.x is now considered complete and the CLI surface and exit-code contract are stable.

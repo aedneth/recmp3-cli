@@ -49,6 +49,5 @@
 
 - [ ] `--output-format md` — Markdown transcript with timestamp annotations from segments
 - [ ] `recmp3 replay <file>` — play back a recording with transcript overlay
-- [ ] Korvex integration: meeting notes template auto-routes to vault via CKIS process-inbox
 - [ ] Multi-language auto-detect (remove need for `--language` flag in most cases)
 - [ ] Self-update via `recmp3 update` (npm global update wrapper)

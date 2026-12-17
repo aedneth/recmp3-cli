@@ -56,8 +56,9 @@ function applyEnvOverrides(config: RecmpConfig): RecmpConfig {
 export async function loadConfig(): Promise<RecmpConfig> {
   if (_config) return _config;
 
-  // Load .env from cwd if it exists (dotenv pattern for dev)
-  if (existsSync('.env')) {
+  // Dev only: a project's dotenv file in the current directory must not change
+  // the installed CLI's keys or settings, so it is read only with RECMP3_DEV=1.
+  if (process.env.RECMP3_DEV === '1' && existsSync('.env')) {
     const { config: dotenvConfig } = await import('dotenv');
     dotenvConfig({ path: join(process.cwd(), '.env') });
   }
@@ -81,6 +82,11 @@ export async function loadConfig(): Promise<RecmpConfig> {
 
   _config = applyEnvOverrides(base);
   return _config;
+}
+
+/** The recordings directory; loadConfig always fills it in. */
+export function recordingDirOf(config: RecmpConfig): string {
+  return config.output.recordingDir ?? paths.recordings;
 }
 
 export function resetConfigCache() {

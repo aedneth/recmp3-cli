@@ -59,7 +59,7 @@ const GLOBAL_FLAGS: ManifestFlag[] = [
 
 export const MANIFEST: Manifest = {
   name: 'recmp3',
-  version: '1.0.0',
+  version: '2.0.0',
   description:
     'Record audio, transcribe with AI, output developer-ready prompts.',
   globalFlags: GLOBAL_FLAGS,
@@ -147,6 +147,27 @@ export const MANIFEST: Manifest = {
       summary: 'List available audio input sources for the OS.',
       agentSafe: true,
       flags: [],
+      stdin: false,
+      stdout: 'json',
+    },
+    {
+      name: 'recover',
+      tool: 'recmp3_recover',
+      summary:
+        'Transcribe recordings left without a transcript (interrupted sessions); keeps partial text on failure.',
+      agentSafe: true,
+      flags: [
+        {
+          name: '--dry-run',
+          type: 'boolean',
+          description: 'List what would be recovered, change nothing',
+        },
+        {
+          name: '--last',
+          type: 'number',
+          description: 'Only the newest N recordings',
+        },
+      ],
       stdin: false,
       stdout: 'json',
     },

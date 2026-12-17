@@ -75,7 +75,7 @@ export class WindowsDshowCapture implements AudioCapture {
 
     const proc = this.process;
     const startedAt = this.startedAt ?? new Date();
-    const outputPath = this.outputPath!;
+    const outputPath = this.outputPath ?? '';
     const endedAt = new Date();
 
     this.recording = false;

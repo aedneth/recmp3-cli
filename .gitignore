@@ -32,3 +32,6 @@ docs/planning/
 # .brain/ — local second-brain tooling, never committed to public repos
 .brain/
 graphify-out
+
+# Agent-local instructions (personal, not part of the public repo)
+CLAUDE.md

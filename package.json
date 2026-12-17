@@ -1,6 +1,6 @@
 {
   "name": "recmp3-cli",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Record audio, transcribe with AI, output developer-ready prompts — for humans and AI agents, from a single terminal command.",
   "type": "module",
   "bin": {
@@ -26,7 +26,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "clipboardy": "^4.0.0",
     "commander": "^13.1.0",
     "dotenv": "^16.4.5",
@@ -35,18 +35,18 @@
     "ora": "^8.1.1",
     "picocolors": "^1.1.1",
     "react": "^18.3.1",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.3",
     "@types/node": "^20.16.11",
     "@types/react": "^18.3.11",
-    "@vitest/coverage-v8": "4.1.8",
+    "@vitest/coverage-v8": "4.1.12",
     "msw": "^2.4.9",
     "tsup": "^8.3.0",
     "tsx": "^4.19.1",
     "typescript": "^5.6.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   },
   "optionalDependencies": {
     "keytar": "^7.9.0"
