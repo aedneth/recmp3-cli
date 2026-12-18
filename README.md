@@ -98,6 +98,9 @@ Controls while recording:
 - `s` or Enter — save and finish
 - `c` or Escape — cancel (discard recording)
 - Ctrl+C — cancel
+- `e` or Tab — edit the transcript while it records: arrows move, Backspace or Ctrl+W delete,
+  type to insert, Escape to stop editing, Enter to save. New phrases keep landing at the end,
+  and one-word fixes to names and terms are learned into `vocabulary.txt`.
 
 ### `recmp3 transcribe <file>`
 
