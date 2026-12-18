@@ -1,7 +1,15 @@
 import { Box, Text, render, useApp, useInput, useStdout } from 'ink';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  EditBuffer,
+  lineOf,
+  wordCorrections,
+  wrapWithOffsets,
+} from '../live/edit-buffer.js';
+import { joinText } from '../live/engine.js';
 import type { LiveSession, SessionResult } from '../live/session.js';
+import { learnCorrections } from '../live/vocabulary.js';
 
 type Phase =
   | 'recording'
@@ -95,6 +103,9 @@ const LiveRecorder: React.FC<{
   const [summary, setSummary] = useState('');
   const busy = useRef(false);
   const tickRef = useRef(0);
+  const buf = useRef(new EditBuffer()).current;
+  const [editing, setEditing] = useState(false);
+  const editWidth = useRef(76);
 
   // One redraw clock (~20 fps) instead of re-rendering on every audio frame.
   useEffect(() => {
@@ -120,6 +131,17 @@ const LiveRecorder: React.FC<{
     try {
       const result = await session.finish();
       let finalText = result.text;
+      let learned: string[] = [];
+      if (buf.active) {
+        setEditing(false);
+        finalText = buf.text(result.segments);
+        try {
+          learned = learnCorrections(wordCorrections(result.text, finalText));
+        } catch {
+          // learning is a bonus; never block the transcript
+        }
+      }
+      const edited = buf.active && finalText !== result.text;
       let polished = false;
       if (info.polish && info.onPolish && finalText) {
         setPhase('polishing');
@@ -132,7 +154,7 @@ const LiveRecorder: React.FC<{
         }
       }
       setSummary(
-        `${fmtTime(result.durationSec)} de audio · ${result.segments.length} frases · texto ${((Date.now() - stopAt.current) / 1000).toFixed(1)} s después de guardar${polished ? ' · pulido' : ''}`
+        `${fmtTime(result.durationSec)} de audio · ${result.segments.length} frases · texto ${((Date.now() - stopAt.current) / 1000).toFixed(1)} s después de guardar${edited ? ' · editado' : ''}${polished ? ' · pulido' : ''}${learned.length ? ` · aprendí ${learned.length} ${learned.length === 1 ? 'palabra' : 'palabras'}` : ''}`
       );
       setPhase(result.errors && !finalText ? 'error' : 'done');
       onDone({
@@ -151,7 +173,7 @@ const LiveRecorder: React.FC<{
       });
     }
     setTimeout(() => exit(), 500);
-  }, [session, info, onDone, exit]);
+  }, [session, info, onDone, exit, buf]);
 
   const stopAt = useRef(0);
 
@@ -164,7 +186,51 @@ const LiveRecorder: React.FC<{
     setTimeout(() => exit(), 200);
   }, [session, onDone, exit]);
 
+  const live0 = phase === 'recording' || phase === 'paused';
+
   useInput((input, key) => {
+    if (editing) {
+      if (key.ctrl && input === 'c') {
+        void cancel();
+        return;
+      }
+      if (key.escape || key.tab) {
+        setEditing(false);
+        return;
+      }
+      if (key.return) {
+        if (live0) {
+          stopAt.current = Date.now();
+          void finish();
+        }
+        return;
+      }
+      buf.absorb(session.transcriber.segments());
+      if (key.leftArrow) key.ctrl || key.meta ? buf.wordLeft() : buf.left();
+      else if (key.rightArrow)
+        key.ctrl || key.meta ? buf.wordRight() : buf.right();
+      else if (key.upArrow || key.downArrow) {
+        const lines = wrapWithOffsets(buf.value, editWidth.current);
+        const li = lineOf(lines, buf.cursor);
+        const col = buf.cursor - lines[li].start;
+        const to = lines[li + (key.upArrow ? -1 : 1)];
+        if (to) buf.moveTo(to.start + Math.min(col, to.text.length));
+      }
+      // Most terminals send Backspace as DEL, which ink reports as `delete`.
+      else if (key.backspace || key.delete)
+        key.ctrl || key.meta ? buf.backspaceWord() : buf.backspace();
+      else if (key.ctrl && input === 'w') buf.backspaceWord();
+      else if (key.ctrl && input === 'a') buf.home();
+      else if (key.ctrl && input === 'e') buf.end();
+      else if (input && !key.ctrl && !key.meta) buf.insert(input);
+      setTick((t) => t + 1);
+      return;
+    }
+    if ((input === 'e' || key.tab) && live0) {
+      buf.begin(session.transcriber.segments());
+      setEditing(true);
+      return;
+    }
     if ((key.ctrl && input === 'c') || key.escape || input === 'c') {
       void cancel();
       return;
@@ -237,7 +303,11 @@ const LiveRecorder: React.FC<{
   const silent = live && phase === 'recording' && session.silentForSec > 4;
   const clipping = session.peakDb > -1;
 
-  const committed = tr.committedText();
+  editWidth.current = inner;
+  if (buf.active) buf.absorb(tr.segments());
+  const committed = buf.active
+    ? joinText([buf.value, buf.tail(tr.segments())])
+    : tr.committedText();
   const partial = live ? tr.partial : '';
   const textLines = tailLines(
     `${committed}${partial ? ` ${partial}` : ''}`,
@@ -331,7 +401,45 @@ const LiveRecorder: React.FC<{
       </Box>
 
       <Box flexDirection="column" marginTop={1} minHeight={3}>
-        {textLines.length === 0 ? (
+        {editing && live ? (
+          (() => {
+            const lines = wrapWithOffsets(buf.value, inner);
+            const cl = lineOf(lines, buf.cursor);
+            const first = Math.max(0, Math.min(cl - 3, lines.length - 7));
+            const shown = lines.slice(first, first + 7);
+            const waiting = joinText([buf.tail(tr.segments()), tr.partial]);
+            const atEnd = first + shown.length >= lines.length;
+            return (
+              <>
+                {shown.map((ln, k) => {
+                  const idx = first + k;
+                  if (idx !== cl)
+                    return (
+                      <Text key={idx} wrap="truncate">
+                        {ln.text}
+                      </Text>
+                    );
+                  const c = buf.cursor - ln.start;
+                  const at = ln.text[c] ?? ' ';
+                  return (
+                    <Text key={idx} wrap="truncate">
+                      {ln.text.slice(0, c)}
+                      <Text inverse color="cyan">
+                        {at}
+                      </Text>
+                      {ln.text.slice(c + 1)}
+                    </Text>
+                  );
+                })}
+                {atEnd && waiting ? (
+                  <Text color="gray" italic wrap="truncate">
+                    {waiting}
+                  </Text>
+                ) : null}
+              </>
+            );
+          })()
+        ) : textLines.length === 0 ? (
           <Text color="gray" dimColor>
             {live ? 'Habla; el texto aparece aquí mientras grabas.' : ''}
           </Text>
@@ -375,7 +483,13 @@ const LiveRecorder: React.FC<{
       <Box marginTop={1} justifyContent="space-between">
         <Text color="gray">
           {live
-            ? `[espacio] ${phase === 'paused' ? 'seguir' : 'pausa'}   [enter] guardar   [esc] cancelar`
+            ? editing
+              ? narrow
+                ? '[esc] listo   [enter] guardar'
+                : '✎ editando · [←→↑↓] mover   [esc] listo   [enter] guardar'
+              : narrow
+                ? '[e] editar   [enter] guardar   [esc] cancelar'
+                : `[e] editar   [espacio] ${phase === 'paused' ? 'seguir' : 'pausa'}   [enter] guardar   [esc] cancelar`
             : ''}
         </Text>
         <Text color="cyan">

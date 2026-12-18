@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { paths } from '../config/paths.js';
 
@@ -56,6 +56,52 @@ export function loadVocabularyEntries(fromConfig: string[] = []): VocabEntry[] {
     else byTerm.set(e.term, e);
   }
   return [...byTerm.values()];
+}
+
+/**
+ * Learn from what the user fixed by hand while recording: each `heard -> meant`
+ * swap becomes `meant: heard` in vocabulary.txt, so Whisper is steered to the
+ * right spelling and polish replaces the wrong one next time.
+ *
+ * Aliases are always replaced, so only safe swaps are learned: the meant word
+ * looks like a name or a term (has a capital letter or a digit) and the heard
+ * word is at least 3 letters. Pairs already known are skipped. Returns the
+ * lines it added.
+ */
+export function learnCorrections(
+  pairs: Array<{ heard: string; meant: string }>
+): string[] {
+  const known = loadVocabularyEntries();
+  const isKnown = (meant: string, heard: string) =>
+    known.some(
+      (e) =>
+        e.term.toLowerCase() === meant.toLowerCase() &&
+        (e.aliases.some((a) => a.toLowerCase() === heard.toLowerCase()) ||
+          heard.toLowerCase() === e.term.toLowerCase())
+    );
+  const added: string[] = [];
+  const seen = new Set<string>();
+  for (const { heard, meant } of pairs) {
+    if (!/[\p{Lu}\p{N}]/u.test(meant) || heard.length < 3) continue;
+    if (/[:#,]/.test(meant) || /[:#,]/.test(heard)) continue;
+    const key = `${meant.toLowerCase()}|${heard.toLowerCase()}`;
+    if (seen.has(key) || isKnown(meant, heard)) continue;
+    seen.add(key);
+    added.push(`${meant}: ${heard}`);
+  }
+  if (added.length) {
+    const file = vocabularyFile();
+    mkdirSync(paths.config, { recursive: true });
+    const lead =
+      existsSync(file) && !readFileSync(file, 'utf-8').endsWith('\n')
+        ? '\n'
+        : '';
+    appendFileSync(
+      file,
+      `${lead}${added.map((l) => `${l}  # learned from an edit`).join('\n')}\n`
+    );
+  }
+  return added;
 }
 
 /** The terms alone, in file order (what the Whisper prompt gets). */
