@@ -2,6 +2,12 @@
 
 All notable changes are documented here. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Edit the transcript while recording**: press `e` (or Tab) during a live recording to fix words in place. Arrows move, Backspace and Ctrl+W delete, typing inserts, Esc returns to listening, Enter saves. New phrases keep appending at the end without moving the cursor. The edited text is what gets polished, copied and saved; the raw transcript stays as `.raw.txt`. One-word fixes to names and terms are learned into `vocabulary.txt`. Pending: a real test with the owner's voice.
+
 ## [2.0.0] — 2026-12-17
 
 Live transcription. `recmp3` now transcribes while you speak and has the text in your clipboard about a second after you stop. Plan and measurements: [`docs/PLAN-v2.md`](docs/PLAN-v2.md).
