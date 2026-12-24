@@ -1,6 +1,6 @@
 {
   "name": "recmp3-cli",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Record audio, transcribe with AI, output developer-ready prompts — for humans and AI agents, from a single terminal command.",
   "type": "module",
   "bin": {

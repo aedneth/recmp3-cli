@@ -457,7 +457,8 @@ async function viaOwnServer(
     language: resolveLanguage(opts.lang, config),
     vocabulary: vocabulary(config),
   });
-  if (r.errors && !r.text) return undefined;
+  // A phrase that failed would be a silent hole: let the cloud do it all.
+  if (r.errors) return undefined;
   return {
     text: r.text,
     provider: 'server',

@@ -228,3 +228,10 @@ describe('LiveTranscriber.retryFailed', () => {
     flaky.close();
   });
 });
+
+describe('collapseLoops and dictated numbers', () => {
+  it('keeps repeated digits, which are dictation and not a loop', () => {
+    const t = 'el código es 5 5 5 5 5 5 y luego 7 7 7 7 7 7 listo';
+    expect(collapseLoops(t)).toBe(t);
+  });
+});

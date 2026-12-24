@@ -200,6 +200,12 @@ export class CohereEngine {
     return this.waiting;
   }
 
+  /** Waiting plus running: zero only when nothing is being transcribed. */
+  get busy(): number {
+    return this.waiting + this.running;
+  }
+  private running = 0;
+
   /** Loads the model on the first device that works and warms it up. */
   async load(): Promise<void> {
     if (this.asr) return;
@@ -253,6 +259,19 @@ export class CohereEngine {
     this.waiting++;
     const run = this.chain.then(async () => {
       this.waiting--;
+      this.running++;
+      try {
+        return await this.runOne(req);
+      } finally {
+        this.running--;
+      }
+    });
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async runOne(req: EngineRequest): Promise<EngineResult> {
+    {
       if (req.signal?.aborted) throw new Error('aborted: the client hung up');
       if (req.audio.length < 1600) {
         // Under 0.1 s there is nothing to transcribe.
@@ -287,9 +306,7 @@ export class CohereEngine {
         durationSec: req.audio.length / 16000,
         ms: Math.round(performance.now() - t0),
       };
-    });
-    this.chain = run.catch(() => undefined);
-    return run;
+    }
   }
 
   async dispose(): Promise<void> {
@@ -376,6 +393,7 @@ export function collapseLoops(text: string): string {
         .slice(i, i + n)
         .join(' ')
         .toLowerCase();
+      if (/^[\d\s.,]+$/.test(unit)) continue; // «5 5 5 5 5» is dictation
       let reps = 1;
       while (
         words

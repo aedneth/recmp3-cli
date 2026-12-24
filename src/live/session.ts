@@ -286,6 +286,8 @@ async function transcribePieces(
     endpoints: opts.endpoints,
     language: opts.language,
     vocabulary: opts.vocabulary,
+    // The server runs one at a time: parallel 5-min pieces only time out.
+    concurrency: 1,
   });
   tr.on('error', () => {});
   let at = 0;

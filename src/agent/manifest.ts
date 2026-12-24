@@ -59,7 +59,7 @@ const GLOBAL_FLAGS: ManifestFlag[] = [
 
 export const MANIFEST: Manifest = {
   name: 'recmp3',
-  version: '2.0.0',
+  version: '2.1.0',
   description:
     'Record audio, transcribe with AI, output developer-ready prompts.',
   globalFlags: GLOBAL_FLAGS,

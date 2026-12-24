@@ -138,26 +138,46 @@ export async function getApiKey(
  * rest of the file is kept, instead of the whole config falling back to defaults.
  */
 export function parseKeepingValid(raw: unknown): RecmpConfig {
-  let value: unknown = structuredClone(raw ?? {});
-  for (let round = 0; round < 20; round++) {
+  const value: unknown = structuredClone(raw ?? {});
+  for (let round = 0; round < 50; round++) {
     const parsed = RecmpConfigSchema.safeParse(value);
     if (parsed.success) return parsed.data;
+    let changed = false;
     for (const issue of parsed.error.issues) {
-      const path = issue.path.map(String);
+      const path = issue.path.map((k) =>
+        typeof k === 'number' ? k : String(k)
+      );
       process.stderr.write(
         `recmp3: ignoring config ${path.join('.') || '(root)'}: ${issue.message}\n`
       );
-      if (!path.length) {
-        value = {};
-        break;
-      }
-      let node = value as Record<string, unknown>;
-      for (const k of path.slice(0, -1)) {
-        if (typeof node?.[k] !== 'object' || node[k] === null) break;
-        node = node[k] as Record<string, unknown>;
-      }
-      if (node && typeof node === 'object') delete node[path[path.length - 1]];
+      if (dropAt(value, path)) changed = true;
     }
+    if (!changed) break;
   }
   return RecmpConfigSchema.parse({});
+}
+
+/**
+ * Removes the value at `path`. A key that is missing (a required field) takes
+ * its parent object with it; an array item is spliced out, not left as a hole.
+ */
+function dropAt(root: unknown, path: Array<string | number>): boolean {
+  for (let len = path.length; len > 0; len--) {
+    let node: unknown = root;
+    for (const k of path.slice(0, len - 1)) {
+      if (node === null || typeof node !== 'object') return false;
+      node = (node as Record<string | number, unknown>)[k];
+    }
+    if (node === null || typeof node !== 'object') continue;
+    const key = path[len - 1];
+    if (Array.isArray(node) && typeof key === 'number' && key < node.length) {
+      node.splice(key, 1);
+      return true;
+    }
+    if (Object.hasOwn(node, key)) {
+      delete (node as Record<string | number, unknown>)[key];
+      return true;
+    }
+  }
+  return false;
 }

@@ -128,7 +128,11 @@ export async function runDoctor(
   if (config?.provider.server?.baseUrl) {
     // 6b. Self-hosted server (recmp3 serve or a Whisper server)
     const { probeServer } = await import('../live/engine.js');
-    const url = config.provider.server.baseUrl;
+    const { LOCAL_URL } = await import('../engine/autostart.js');
+    const url =
+      config.provider.server.baseUrl === 'local'
+        ? LOCAL_URL
+        : config.provider.server.baseUrl;
     const t0 = Date.now();
     const probe = await probeServer(url, await getApiKey('server'), 3000);
     serverUp = probe.ok;

@@ -29,7 +29,7 @@ export async function probeServer(
   baseUrl: string,
   apiKey?: string,
   timeoutMs = 1500
-): Promise<{ ok: boolean; kind?: 'whisper' | 'cohere' }> {
+): Promise<{ ok: boolean; kind?: 'whisper' | 'cohere'; device?: string }> {
   try {
     const res = await fetch(`${baseUrl.replace(/\/$/, '')}/models`, {
       headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
@@ -37,10 +37,14 @@ export async function probeServer(
     });
     if (!res.ok) return { ok: res.status !== 401 && res.status < 500 };
     const body = (await res.json()) as {
-      data?: Array<{ id?: string; owned_by?: string }>;
+      data?: Array<{ id?: string; owned_by?: string; device?: string }>;
     };
     const ids = (body.data ?? []).map((m) => `${m.id} ${m.owned_by}`).join(' ');
-    return { ok: true, kind: ids ? endpointKind(ids) : undefined };
+    return {
+      ok: true,
+      kind: ids ? endpointKind(ids) : undefined,
+      device: body.data?.[0]?.device,
+    };
   } catch {
     return { ok: false };
   }
@@ -132,7 +136,10 @@ export class LiveTranscriber extends EventEmitter {
       this.inFlight++;
       p.text
         .then((text) => {
-          if (text === undefined) return void this.queue.unshift(u);
+          if (text === undefined) {
+            if (this.partialText) this.partialFor = u.index;
+            return void this.queue.unshift(u);
+          }
           this.reused++;
           this.results.set(u.index, {
             index: u.index,
@@ -324,7 +331,8 @@ export class LiveTranscriber extends EventEmitter {
         }
         // A server that fails or times out is parked for 30 s so the next
         // phrases go straight to the fallback instead of waiting on it again.
-        if (this.opts.endpoints.length > 1)
+        // Only your own server rests: a cloud hiccup keeps the usual backoff.
+        if (ep.name === 'server' && this.opts.endpoints.length > 1)
           this.cooling.set(endpointKey(ep), Date.now() + 30_000);
         else await sleep(Math.min(500 * 2 ** attempt, 8000));
       }

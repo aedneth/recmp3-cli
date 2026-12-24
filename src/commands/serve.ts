@@ -43,12 +43,24 @@ class HttpError extends Error {
 }
 
 /** The request body, cut off with 413 past `limit` bytes. */
-function limitedBody(req: http.IncomingMessage, limit: number): ReadableStream {
+function limitedBody(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  limit: number
+): ReadableStream {
   let seen = 0;
   const counted = req.on('data', (d: Buffer) => {
     seen += d.length;
-    if (seen > limit)
-      req.destroy(new HttpError(413, `upload over ${limit / 1e6} MB`));
+    if (seen > limit && !res.headersSent) {
+      // Answer 413 before dropping the socket, so the client sees why.
+      json(
+        res,
+        413,
+        { error: { message: `upload over ${limit / 1e6} MB` } },
+        { connection: 'close' }
+      );
+      req.destroy();
+    }
   });
   return Readable.toWeb(counted) as ReadableStream;
 }
@@ -155,17 +167,13 @@ export async function runServe(opts: ServeOptions): Promise<void> {
     devices,
     dtype: opts.dtype as Dtype | undefined,
   });
-  process.stderr.write(pc.dim(`Loading ${engine.model}…\n`));
-  await engine.load();
-  process.stderr.write(
-    `${pc.green('Ready')} on ${engine.device}/${engine.dtype} in ${(engine.loadMs / 1000).toFixed(1)} s · http://${host}:${port}/v1\n`
-  );
+  let ready = false;
 
   let lastRequestAt = Date.now();
   if (opts.idleExit && opts.idleExit > 0) {
     const idleMs = opts.idleExit * 60_000;
     setInterval(() => {
-      if (engine.queued === 0 && Date.now() - lastRequestAt > idleMs) {
+      if (engine.busy === 0 && Date.now() - lastRequestAt > idleMs) {
         process.stderr.write(`Idle for ${opts.idleExit} min: stopping.\n`);
         void stop();
       }
@@ -181,7 +189,7 @@ export async function runServe(opts: ServeOptions): Promise<void> {
     try {
       if (req.method === 'GET' && url.pathname === '/health') {
         return json(res, 200, {
-          status: 'ok',
+          status: ready ? 'ok' : 'loading',
           model: engine.model,
           device: engine.device,
           dtype: engine.dtype,
@@ -192,10 +200,25 @@ export async function runServe(opts: ServeOptions): Promise<void> {
       }
       if (!authorized(req))
         return json(res, 401, { error: { message: 'missing or wrong token' } });
+      if (!ready)
+        return json(
+          res,
+          503,
+          { error: { message: 'loading the model' } },
+          { 'retry-after': '1' }
+        );
       if (req.method === 'GET' && url.pathname === '/v1/models') {
         return json(res, 200, {
           object: 'list',
-          data: [{ id: engine.model, object: 'model', owned_by: 'cohere' }],
+          data: [
+            {
+              id: engine.model,
+              object: 'model',
+              owned_by: 'cohere',
+              // Clients size their timeouts by it: the CPU is 5x slower.
+              device: engine.device,
+            },
+          ],
         });
       }
       if (
@@ -221,7 +244,7 @@ export async function runServe(opts: ServeOptions): Promise<void> {
       const form = await new Request('http://local', {
         method: 'POST',
         headers: req.headers as Record<string, string>,
-        body: limitedBody(req, maxBytes),
+        body: limitedBody(req, res, maxBytes),
         duplex: 'half',
       } as RequestInit).formData();
       const file = form.get('file');
@@ -306,10 +329,18 @@ export async function runServe(opts: ServeOptions): Promise<void> {
     }
   });
 
+  // The port is taken before the model loads: a second `serve` (two commands
+  // auto-starting at once) fails here instead of loading the model twice.
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => resolve());
   });
+  process.stderr.write(pc.dim(`Loading ${engine.model}…\n`));
+  await engine.load();
+  ready = true;
+  process.stderr.write(
+    `${pc.green('Ready')} on ${engine.device}/${engine.dtype} in ${(engine.loadMs / 1000).toFixed(1)} s · http://${host}:${port}/v1\n`
+  );
   async function stop() {
     // Finish the requests in flight (at most 10 s), then free the GPU.
     await Promise.race([

@@ -78,3 +78,23 @@ describe('parseKeepingValid', () => {
     expect(c.transcription.defaultLanguage).toBe('es');
   });
 });
+
+describe('parseKeepingValid, required and array fields', () => {
+  it('drops a server block with no baseUrl but keeps the rest', async () => {
+    const { parseKeepingValid } = await import('../../src/config/load.js');
+    const c = parseKeepingValid({
+      provider: { server: { model: 'x' } },
+      transcription: { defaultLanguage: 'es' },
+    });
+    expect(c.provider.server).toBeUndefined();
+    expect(c.transcription.defaultLanguage).toBe('es');
+  });
+  it('splices a bad array item instead of leaving a hole', async () => {
+    const { parseKeepingValid } = await import('../../src/config/load.js');
+    const c = parseKeepingValid({
+      transcription: { defaultLanguage: 'es', vocabulary: ['Velora', 5] },
+    });
+    expect(c.transcription.vocabulary).toEqual(['Velora']);
+    expect(c.transcription.defaultLanguage).toBe('es');
+  });
+});

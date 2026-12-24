@@ -39,7 +39,10 @@ export async function buildEndpoints(
       mode: server.mode,
       apiKey,
       // Cohere answers a phrase in ~0.3 s: a dead server must not hold a phrase 15 s.
-      timeoutMs: server.timeoutMs ?? (kind === 'cohere' ? 4000 : 15_000),
+      // On a CPU it is ~1.3 s a phrase and requests queue behind each other.
+      timeoutMs:
+        server.timeoutMs ??
+        (kind === 'cohere' ? (probe.device === 'cpu' ? 20_000 : 4000) : 15_000),
       down: !probe.ok,
     });
   }
