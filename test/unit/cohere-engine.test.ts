@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   COHERE_LANGUAGES,
+  collapseLoops,
   decodePcmWav,
   defaultDtype,
 } from '../../src/engine/cohere.js';
@@ -35,6 +36,17 @@ describe('decodePcmWav', () => {
     const wav = encodeWav(new Int16Array([1, 2, 3]));
     wav.writeUInt32LE(0, 40);
     expect(decodePcmWav(wav)?.length).toBe(3);
+  });
+});
+
+describe('collapseLoops', () => {
+  it('cuts a decoder loop and keeps real repeats', () => {
+    expect(collapseLoops(`Hola. ${'tú eres '.repeat(30)}fin`)).toBe(
+      'Hola. tú eres tú eres fin'
+    );
+    expect(
+      collapseLoops('o sea no no no significa nada, sabes, de verdad que no')
+    ).toBe('o sea no no no significa nada, sabes, de verdad que no');
   });
 });
 

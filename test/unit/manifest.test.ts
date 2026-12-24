@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ExitCode } from '../../src/errors.js';
 import { MANIFEST, agentTools } from '../../src/agent/manifest.js';
+import { ExitCode } from '../../src/errors.js';
 
 describe('command manifest', () => {
   it('declares the agent-native global flags', () => {

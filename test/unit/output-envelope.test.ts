@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { AgentContext } from '../../src/agent/context.js';
-import { CaptureSink, SCHEMA_VERSION, toErrorPayload } from '../../src/agent/output.js';
-import { ConfigError, ExitCode, InputError, LocalWhisperError } from '../../src/errors.js';
+import {
+  CaptureSink,
+  SCHEMA_VERSION,
+  toErrorPayload,
+} from '../../src/agent/output.js';
+import {
+  ConfigError,
+  ExitCode,
+  InputError,
+  LocalWhisperError,
+} from '../../src/errors.js';
 
 describe('JSON envelope', () => {
   it('wraps a successful payload with ok=true and the schema version', () => {
@@ -25,7 +34,11 @@ describe('JSON envelope', () => {
     expect(sink.envelope).toMatchObject({
       ok: false,
       command: 'demo',
-      error: { code: 'INPUT_ERROR', message: 'bad input', exitCode: ExitCode.INPUT },
+      error: {
+        code: 'INPUT_ERROR',
+        message: 'bad input',
+        exitCode: ExitCode.INPUT,
+      },
     });
   });
 
@@ -52,7 +65,9 @@ describe('JSON envelope', () => {
 describe('toErrorPayload exit-code mapping', () => {
   it('maps typed errors to their stable exit codes', () => {
     expect(toErrorPayload(new ConfigError('x')).exitCode).toBe(ExitCode.CONFIG);
-    expect(toErrorPayload(new LocalWhisperError('x')).exitCode).toBe(ExitCode.LOCAL_WHISPER);
+    expect(toErrorPayload(new LocalWhisperError('x')).exitCode).toBe(
+      ExitCode.LOCAL_WHISPER
+    );
     expect(toErrorPayload(new InputError('x')).exitCode).toBe(ExitCode.INPUT);
   });
 

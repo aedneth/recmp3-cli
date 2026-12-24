@@ -114,9 +114,11 @@ export async function loadConfigFile(): Promise<RecmpConfig | null> {
   }
 }
 
-const ENV_VAR: Record<'groq' | 'openai', string> = {
+const ENV_VAR: Record<'groq' | 'openai' | 'server', string> = {
   groq: 'GROQ_API_KEY',
   openai: 'OPENAI_API_KEY',
+  /** Bearer token of your own `recmp3 serve --token-file` server. */
+  server: 'RECMP3_SERVER_TOKEN',
 };
 
 /**
@@ -124,7 +126,7 @@ const ENV_VAR: Record<'groq' | 'openai', string> = {
  * Env always wins so CI/agent overrides are honored without touching the keychain.
  */
 export async function getApiKey(
-  provider: 'groq' | 'openai'
+  provider: 'groq' | 'openai' | 'server'
 ): Promise<string | undefined> {
   const fromEnv = process.env[ENV_VAR[provider]];
   if (fromEnv) return fromEnv;

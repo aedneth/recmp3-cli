@@ -170,6 +170,13 @@ program
   .option('--max-queue <n>', 'Requests waiting before 503 (default 16)', (v) =>
     Number(v)
   )
+  .option(
+    '--token-file <path>',
+    'Require this bearer token (clients: recmp3 config set-key server)'
+  )
+  .option('--max-mb <n>', 'Largest upload in MB (default 200)', (v) =>
+    Number(v)
+  )
   .action(async (opts) => {
     await handleError('serve', () => runServe(opts));
   });

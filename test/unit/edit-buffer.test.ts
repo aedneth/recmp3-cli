@@ -90,7 +90,8 @@ describe('wrapWithOffsets', () => {
     const t = 'uno dos tres cuatro';
     const lines = wrapWithOffsets(t, 8);
     expect(lines.map((l) => l.text)).toEqual(['uno dos', 'tres', 'cuatro']);
-    for (const l of lines) expect(t.slice(l.start, l.start + l.text.length)).toBe(l.text);
+    for (const l of lines)
+      expect(t.slice(l.start, l.start + l.text.length)).toBe(l.text);
     expect(lineOf(lines, t.indexOf('cuatro'))).toBe(2);
   });
 
@@ -111,10 +112,11 @@ describe('wrapWithOffsets', () => {
 describe('wordCorrections', () => {
   it('finds one-to-one swaps', () => {
     expect(
-      wordCorrections('trabajo en belora con jorge.', 'trabajo en Velora con Jorge.')
-    ).toEqual([
-      { heard: 'belora', meant: 'Velora' },
-    ]);
+      wordCorrections(
+        'trabajo en belora con jorge.',
+        'trabajo en Velora con Jorge.'
+      )
+    ).toEqual([{ heard: 'belora', meant: 'Velora' }]);
   });
 
   it('ignores deletions and rewritten passages', () => {
@@ -148,6 +150,8 @@ describe('learnCorrections', () => {
     expect(added).toEqual(['Velora: belora']);
     const file = readFileSync(vocabularyFile(), 'utf-8');
     expect(file).toBe('Tekko: teco\nVelora: belora  # learned from an edit\n');
-    expect(learnCorrections([{ heard: 'belora', meant: 'Velora' }])).toEqual([]);
+    expect(learnCorrections([{ heard: 'belora', meant: 'Velora' }])).toEqual(
+      []
+    );
   });
 });

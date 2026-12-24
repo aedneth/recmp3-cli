@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
+import { timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import pc from 'picocolors';
 import {
   COHERE_MODELS,
   CohereEngine,
+  DEVICES,
   type Device,
   type Dtype,
   type TranscriptMode,
@@ -20,6 +23,32 @@ export interface ServeOptions {
   device?: string;
   dtype?: string;
   maxQueue?: number;
+  /** File holding a bearer token every request but /health must carry. */
+  tokenFile?: string;
+  /** Largest upload in MB (default 200). */
+  maxMb?: number;
+  /** Longest audio in seconds (default 3 h). */
+  maxSec?: number;
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+/** The request body, cut off with 413 past `limit` bytes. */
+function limitedBody(req: http.IncomingMessage, limit: number): ReadableStream {
+  let seen = 0;
+  const counted = req.on('data', (d: Buffer) => {
+    seen += d.length;
+    if (seen > limit)
+      req.destroy(new HttpError(413, `upload over ${limit / 1e6} MB`));
+  });
+  return Readable.toWeb(counted) as ReadableStream;
 }
 
 /** Model ids a client may send; anything else is served by the loaded model. */
@@ -36,6 +65,9 @@ function decodeWithFfmpeg(buf: Buffer): Promise<Float32Array> {
     const ff = spawn('ffmpeg', [
       '-v',
       'error',
+      // Untrusted input: no file, network or playlist protocol may be opened.
+      '-protocol_whitelist',
+      'pipe',
       '-i',
       'pipe:0',
       '-ac',
@@ -56,7 +88,10 @@ function decodeWithFfmpeg(buf: Buffer): Promise<Float32Array> {
     ff.on('close', (code) => {
       if (code !== 0)
         return reject(
-          new Error(`ffmpeg could not decode the audio: ${err.slice(0, 200)}`)
+          new HttpError(
+            400,
+            `ffmpeg could not decode the audio: ${err.slice(0, 200)}`
+          )
         );
       const b = Buffer.concat(out);
       resolve(
@@ -85,15 +120,33 @@ function json(
 /**
  * OpenAI-compatible transcription server backed by the local Cohere engine.
  * `POST /v1/audio/transcriptions`, `GET /v1/models`, `GET /health`.
- * No auth: bind it to localhost or a private network.
+ * Without --token-file there is no auth: bind it to localhost or a private network.
  */
 export async function runServe(opts: ServeOptions): Promise<void> {
   const host = opts.host ?? '127.0.0.1';
   const port = opts.port ?? 8771;
   const maxQueue = opts.maxQueue ?? 16;
+  const maxBytes = (opts.maxMb ?? 200) * 1e6;
+  const maxSec = opts.maxSec ?? 3 * 3600;
   const devices = opts.device
     ? (opts.device.split(',') as Device[])
     : undefined;
+  for (const d of devices ?? []) {
+    if (!DEVICES.includes(d))
+      throw new Error(`Unknown device "${d}". Use ${DEVICES.join(', ')}.`);
+  }
+  const token = opts.tokenFile
+    ? Buffer.from(readFileSync(opts.tokenFile, 'utf8').trim())
+    : undefined;
+  if (opts.tokenFile && !token?.length)
+    throw new Error(`${opts.tokenFile} is empty.`);
+  const authorized = (req: http.IncomingMessage) => {
+    if (!token) return true;
+    const got = Buffer.from(
+      String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+    );
+    return got.length === token.length && timingSafeEqual(got, token);
+  };
   const engine = new CohereEngine({
     ...enginePaths(),
     model: opts.model,
@@ -124,6 +177,8 @@ export async function runServe(opts: ServeOptions): Promise<void> {
           rtfx: busyMs ? +(audioSec / (busyMs / 1000)).toFixed(1) : null,
         });
       }
+      if (!authorized(req))
+        return json(res, 401, { error: { message: 'missing or wrong token' } });
       if (req.method === 'GET' && url.pathname === '/v1/models') {
         return json(res, 200, {
           object: 'list',
@@ -144,10 +199,16 @@ export async function runServe(opts: ServeOptions): Promise<void> {
           { 'retry-after': '2' }
         );
       }
+      if (Number(req.headers['content-length'] ?? 0) > maxBytes)
+        throw new HttpError(413, `upload over ${maxBytes / 1e6} MB`);
+      const hungUp = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) hungUp.abort();
+      });
       const form = await new Request('http://local', {
         method: 'POST',
         headers: req.headers as Record<string, string>,
-        body: Readable.toWeb(req) as ReadableStream,
+        body: limitedBody(req, maxBytes),
         duplex: 'half',
       } as RequestInit).formData();
       const file = form.get('file');
@@ -166,6 +227,8 @@ export async function runServe(opts: ServeOptions): Promise<void> {
       const mode = String(
         form.get('transcript_mode') ?? 'verbatim'
       ) as TranscriptMode;
+      if (mode !== 'clean' && mode !== 'verbatim')
+        throw new HttpError(400, `transcript_mode must be clean or verbatim`);
       const language =
         String(form.get('language') ?? '').toLowerCase() || undefined;
       const words = form
@@ -177,12 +240,15 @@ export async function runServe(opts: ServeOptions): Promise<void> {
       if (!buf.length)
         return json(res, 400, { error: { message: 'empty file' } });
       const audio = decodePcmWav(buf) ?? (await decodeWithFfmpeg(buf));
+      if (audio.length / 16000 > maxSec)
+        throw new HttpError(413, `audio over ${maxSec} s`);
 
       const r = await engine.transcribe({
         audio,
         language,
-        mode: mode === 'clean' ? 'clean' : 'verbatim',
+        mode,
         words,
+        signal: hungUp.signal,
       });
       served++;
       audioSec += r.durationSec;
@@ -214,7 +280,16 @@ export async function runServe(opts: ServeOptions): Promise<void> {
       });
     } catch (err) {
       log.debug(`serve: ${String(err)}`);
-      return json(res, 500, { error: { message: String(err).slice(0, 300) } });
+      if (res.headersSent || res.destroyed) return;
+      const status = err instanceof HttpError ? err.status : 500;
+      return json(res, status, {
+        error: {
+          message: (err instanceof Error ? err.message : String(err)).slice(
+            0,
+            300
+          ),
+        },
+      });
     }
   });
 
@@ -223,7 +298,11 @@ export async function runServe(opts: ServeOptions): Promise<void> {
     server.listen(port, host, () => resolve());
   });
   const stop = async () => {
-    server.close();
+    // Finish the requests in flight (at most 10 s), then free the GPU.
+    await Promise.race([
+      new Promise((r) => server.close(r)),
+      new Promise((r) => setTimeout(r, 10_000)),
+    ]);
     await engine.dispose();
     process.exit(0);
   };

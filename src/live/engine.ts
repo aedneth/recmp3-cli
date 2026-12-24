@@ -14,10 +14,36 @@ export interface Endpoint {
   timeoutMs?: number;
   /** Cohere Transcribe takes no prompt and handles long audio itself. */
   kind?: 'whisper' | 'cohere';
+  /** Cohere transcript_mode. */
+  mode?: 'clean' | 'verbatim';
+  /** Did not answer the start-up probe: tried last until it answers. */
+  down?: boolean;
 }
 
 export function endpointKind(model: string): 'whisper' | 'cohere' {
-  return /cohere/i.test(model) ? 'cohere' : 'whisper';
+  return /cohere|transcribe-2|\bnano\b/i.test(model) ? 'cohere' : 'whisper';
+}
+
+/** One quick GET /v1/models: is the server up, and which engine does it run? */
+export async function probeServer(
+  baseUrl: string,
+  apiKey?: string,
+  timeoutMs = 1500
+): Promise<{ ok: boolean; kind?: 'whisper' | 'cohere' }> {
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/models`, {
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return { ok: res.status !== 401 && res.status < 500 };
+    const body = (await res.json()) as {
+      data?: Array<{ id?: string; owned_by?: string }>;
+    };
+    const ids = (body.data ?? []).map((m) => `${m.id} ${m.owned_by}`).join(' ');
+    return { ok: true, kind: ids ? endpointKind(ids) : undefined };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export interface SegmentResult {
@@ -70,6 +96,10 @@ export class LiveTranscriber extends EventEmitter {
 
   constructor(private opts: LiveTranscriberOptions) {
     super();
+    // A server that did not answer the probe starts parked for 30 s.
+    for (const e of opts.endpoints)
+      if (e.down && opts.endpoints.length > 1)
+        this.exhausted.set(endpointKey(e), Date.now() + 30_000);
     this.language = opts.language;
     this.concurrency = opts.concurrency ?? 3;
   }
@@ -118,11 +148,14 @@ export class LiveTranscriber extends EventEmitter {
     if (this.partialBusy || Date.now() < this.partialPausedUntil) return;
     if (this.queue.length > 0 || this.inFlight >= this.concurrency) return;
     const ep = this.opts.endpoints[0];
-    if (ep.apiKey) return; // previews only on self-hosted endpoints: cloud quotas are tight
+    // Previews only on your own server: cloud quotas are tight.
+    if (ep.name !== 'server' || this.isParked(ep)) return;
     this.partialBusy = true;
+    const forUtterance = this.expected;
     this.request(ep, samples, this.committedText())
       .then((r) => {
-        if (this.queue.length === 0) {
+        // The utterance closed meanwhile: its final text is on the way.
+        if (this.expected === forUtterance && this.queue.length === 0) {
           this.partialText = r.text;
           this.emit('update');
         }
@@ -189,11 +222,16 @@ export class LiveTranscriber extends EventEmitter {
         this.totalLatencyMs += latencyMs;
         if (!this.language && u.speechSec >= 3 && r.language)
           this.language = r.language;
-        const dropped = isHallucination(r.text, u)
-          ? 'hallucination'
-          : echoesPrompt(r.text, r.prompt)
-            ? 'prompt echo'
-            : undefined;
+        // Cohere does not invent subtitle credits on noise (24-12), and these
+        // filters delete a real short «Gracias»: Whisper only.
+        const dropped =
+          ep.kind === 'cohere'
+            ? undefined
+            : isHallucination(r.text, u)
+              ? 'hallucination'
+              : echoesPrompt(r.text, r.prompt)
+                ? 'prompt echo'
+                : undefined;
         return {
           ...base,
           text: dropped ? '' : r.text,
@@ -218,7 +256,11 @@ export class LiveTranscriber extends EventEmitter {
           if (shortWaits++ < 10) attempt--;
           continue;
         }
-        await sleep(Math.min(500 * 2 ** attempt, 8000));
+        // A server that fails or times out is parked for 30 s so the next
+        // phrases go straight to the fallback instead of waiting on it again.
+        if (this.opts.endpoints.length > 1)
+          this.exhausted.set(endpointKey(ep), Date.now() + 30_000);
+        else await sleep(Math.min(500 * 2 ** attempt, 8000));
       }
     }
     this.lastError =
@@ -230,10 +272,14 @@ export class LiveTranscriber extends EventEmitter {
   /** Endpoints parked until a time because their quota ran out. */
   private exhausted = new Map<string, number>();
 
+  private isParked(e: Endpoint): boolean {
+    return (this.exhausted.get(endpointKey(e)) ?? 0) >= Date.now();
+  }
+
   private pickEndpoint(attempt: number): Endpoint | undefined {
-    const live = this.opts.endpoints.filter(
-      (e) => (this.exhausted.get(endpointKey(e)) ?? 0) < Date.now()
-    );
+    const live = this.opts.endpoints.filter((e) => !this.isParked(e));
+    // A server down at start-up goes last until it answers once.
+    live.sort((a, b) => Number(!!a.down) - Number(!!b.down));
     return live.length ? live[attempt % live.length] : undefined;
   }
 
@@ -271,6 +317,8 @@ export class LiveTranscriber extends EventEmitter {
             previous: context,
           });
     if (prompt) form.append('prompt', prompt);
+    if (ep.kind === 'cohere')
+      form.append('transcript_mode', ep.mode ?? 'clean');
 
     const res = await fetch(
       `${ep.baseUrl.replace(/\/$/, '')}/audio/transcriptions`,
@@ -280,7 +328,10 @@ export class LiveTranscriber extends EventEmitter {
         body: form,
         // Long pieces (whole-file mode) get 0.2 s more per second of audio.
         signal: AbortSignal.timeout(
-          Math.round((ep.timeoutMs ?? 30_000) + (samples.length / 16000) * 200)
+          Math.round(
+            (ep.timeoutMs ?? 30_000) +
+              (samples.length / 16000) * (ep.kind === 'cohere' ? 300 : 200)
+          )
         ),
       }
     );
@@ -315,6 +366,7 @@ export class LiveTranscriber extends EventEmitter {
         .map((s) => s.text)
         .join('');
     }
+    if (ep.down) ep.down = false;
     return { text: text.trim(), language: languageCode(raw.language), prompt };
   }
 }

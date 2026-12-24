@@ -33,6 +33,8 @@ describe('LocalWhisperProvider', () => {
   });
 
   it('findWhisperModel throws when the model path does not exist', () => {
-    expect(() => findWhisperModel('/no/such/model.bin')).toThrowError(/not found/i);
+    expect(() => findWhisperModel('/no/such/model.bin')).toThrowError(
+      /not found/i
+    );
   });
 });

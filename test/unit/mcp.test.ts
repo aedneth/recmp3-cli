@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentContext } from '../../src/agent/context.js';
-import { CaptureSink } from '../../src/agent/output.js';
 import { agentTools } from '../../src/agent/manifest.js';
+import { CaptureSink } from '../../src/agent/output.js';
 import { runManifest } from '../../src/commands/manifest.js';
 
 describe('MCP tool derivation', () => {

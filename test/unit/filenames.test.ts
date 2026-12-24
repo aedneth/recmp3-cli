@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { generateRecordingName, transcriptPath } from '../../src/output/filenames.js';
+import {
+  generateRecordingName,
+  transcriptPath,
+} from '../../src/output/filenames.js';
 
 describe('generateRecordingName', () => {
   it('slugifies spaces to hyphens when name given', () => {
@@ -36,15 +39,21 @@ describe('generateRecordingName', () => {
 
 describe('transcriptPath', () => {
   it('replaces wav extension with txt', () => {
-    expect(transcriptPath('/tmp/recording.wav', 'txt')).toBe('/tmp/recording.txt');
+    expect(transcriptPath('/tmp/recording.wav', 'txt')).toBe(
+      '/tmp/recording.txt'
+    );
   });
 
   it('replaces mp3 extension with json', () => {
-    expect(transcriptPath('/home/user/audio.mp3', 'json')).toBe('/home/user/audio.json');
+    expect(transcriptPath('/home/user/audio.mp3', 'json')).toBe(
+      '/home/user/audio.json'
+    );
   });
 
   it('handles paths with dots in directory names', () => {
-    expect(transcriptPath('/home/user.name/audio.wav', 'txt')).toBe('/home/user.name/audio.txt');
+    expect(transcriptPath('/home/user.name/audio.wav', 'txt')).toBe(
+      '/home/user.name/audio.txt'
+    );
   });
 
   it('handles ogg extension', () => {

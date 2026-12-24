@@ -124,6 +124,26 @@ export async function runDoctor(
     });
   }
 
+  let serverUp = false;
+  if (config?.provider.server?.baseUrl) {
+    // 6b. Self-hosted server (recmp3 serve or a Whisper server)
+    const { probeServer } = await import('../live/engine.js');
+    const url = config.provider.server.baseUrl;
+    const t0 = Date.now();
+    const probe = await probeServer(url, await getApiKey('server'), 3000);
+    serverUp = probe.ok;
+    checks.push({
+      label: 'Own server',
+      ok: probe.ok,
+      detail: probe.ok
+        ? `${url} · ${probe.kind ?? 'unknown engine'} · ${Date.now() - t0} ms`
+        : `${url} did not answer`,
+      hint: probe.ok
+        ? undefined
+        : 'Start it with: recmp3 serve --host <ip> (or check the network to it)',
+    });
+  }
+
   if (config) {
     const providerName = config.provider.default;
 
@@ -148,7 +168,9 @@ export async function runDoctor(
       const keyOk = Boolean(apiKey);
       checks.push({
         label: `Provider: ${providerName}`,
-        ok: keyOk,
+        // With your own server up, the cloud is only the fallback.
+        ok: keyOk || serverUp,
+        warn: !keyOk && serverUp,
         detail: keyOk
           ? `API key set (${redactKey(apiKey ?? '')})`
           : 'API key not set',

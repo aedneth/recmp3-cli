@@ -8,11 +8,17 @@ const realStdin = process.stdin;
 
 function mockStdin(text: string) {
   const stream = Readable.from([Buffer.from(text, 'utf-8')]);
-  Object.defineProperty(process, 'stdin', { value: stream, configurable: true });
+  Object.defineProperty(process, 'stdin', {
+    value: stream,
+    configurable: true,
+  });
 }
 
 afterEach(() => {
-  Object.defineProperty(process, 'stdin', { value: realStdin, configurable: true });
+  Object.defineProperty(process, 'stdin', {
+    value: realStdin,
+    configurable: true,
+  });
 });
 
 describe('prompt reads from stdin via "-"', () => {
@@ -32,7 +38,9 @@ describe('prompt reads from stdin via "-"', () => {
 
   it('rejects an unknown template with an INPUT error', async () => {
     const ctx = new AgentContext({ json: true, sink: new CaptureSink() });
-    await expect(runPrompt('transcript.txt', { template: 'nope' }, ctx)).rejects.toMatchObject({
+    await expect(
+      runPrompt('transcript.txt', { template: 'nope' }, ctx)
+    ).rejects.toMatchObject({
       code: 'INPUT_ERROR',
     });
   });
@@ -40,7 +48,9 @@ describe('prompt reads from stdin via "-"', () => {
   it('errors when stdin is empty', async () => {
     mockStdin('');
     const ctx = new AgentContext({ json: true, sink: new CaptureSink() });
-    await expect(runPrompt('-', { template: 'raw' }, ctx)).rejects.toMatchObject({
+    await expect(
+      runPrompt('-', { template: 'raw' }, ctx)
+    ).rejects.toMatchObject({
       code: 'INPUT_ERROR',
     });
   });

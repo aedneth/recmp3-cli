@@ -2,16 +2,16 @@
 
 [![CI](https://github.com/aedneth/recmp3-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/aedneth/recmp3-cli/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![version](https://img.shields.io/badge/version-1.0.0-blue)](https://github.com/aedneth/recmp3-cli/releases)
+[![version](https://img.shields.io/badge/version-2.1.0-blue)](https://github.com/aedneth/recmp3-cli/releases)
 
-Record audio from any terminal, transcribe with Groq Whisper, get developer-ready output.
+Record audio from any terminal, transcribe it live on your own GPU (Cohere Transcribe 2, open weights) or in the cloud (Groq, OpenAI), get developer-ready output.
 A first-class tool for **both humans and terminal AI agents** — every interactive flow has a
 fully non-interactive, JSON-emitting equivalent, plus a built-in MCP server.
 
 ```
 recmp3                      # record, transcribe live while you talk, save, copy
 recmp3 transcribe last      # re-transcribe the newest recording from any directory
-recmp3 --system             # capture what you hear (videos, calls) instead of the mic
+recmp3 record --system      # capture what you hear (videos, calls) instead of the mic
 ```
 
 `recmp3` with no arguments is the whole daily flow: press Enter and the text is in your
@@ -35,7 +35,7 @@ power cut costs you at most the last few seconds (see [`recover`](#recmp3-recove
 
 - Node.js ≥ 20
 - ffmpeg ≥ 4.4 (`sudo apt install ffmpeg` / `brew install ffmpeg`)
-- A Groq API key (free tier works) — get one at console.groq.com
+- One way to transcribe: your own `recmp3 serve` (any GPU through WebGPU, or the CPU; see [Self-hosted engine](#self-hosted-engine)), or a Groq API key (free tier works, console.groq.com), or an OpenAI key
 
 ## Installation
 
@@ -310,6 +310,8 @@ Environment variables override config file values:
 |---|---|
 | `GROQ_API_KEY` | Groq API key |
 | `OPENAI_API_KEY` | OpenAI API key |
+| `RECMP3_SERVER_TOKEN` | Token of your own `recmp3 serve --token-file` server (or `recmp3 config set-key server`) |
+| `RECMP3_ENGINE_DIR` | Where `recmp3 engine install` puts the runtime and model (default `~/.local/share/recmp3/engine`) |
 | `RECMP3_PROVIDER` | `groq` or `openai` |
 | `RECMP3_MODEL` | Override transcription model |
 | `RECMP3_SOURCE` | Default audio source |
@@ -339,7 +341,7 @@ Audio is captured as WAV 16kHz mono (~2 MB/min). The live path sends short phras
 
 ```bash
 recmp3 engine install            # one time: pinned runtime + model (~370 MB)
-recmp3 serve --host 0.0.0.0      # http://<host>:8771/v1, no auth: use a private network
+recmp3 serve --host <private-ip>  # http://<host>:8771/v1; add --token-file on a shared network
 recmp3 config set provider.server.baseUrl http://<host>:8771/v1
 recmp3 config set provider.server.model cohere-transcribe-2.0-nano
 ```

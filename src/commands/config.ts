@@ -17,9 +17,11 @@ import { ConfigError, InputError } from '../errors.js';
 import { redactKey } from '../log.js';
 import { keychainAvailable, setSecret } from '../secrets/keychain.js';
 
-const ENV_VAR: Record<'groq' | 'openai', string> = {
+const ENV_VAR: Record<'groq' | 'openai' | 'server', string> = {
   groq: 'GROQ_API_KEY',
   openai: 'OPENAI_API_KEY',
+  /** Bearer token of your own `recmp3 serve --token-file` server. */
+  server: 'RECMP3_SERVER_TOKEN',
 };
 
 async function prompt(question: string): Promise<string> {
@@ -283,9 +285,9 @@ export async function runConfigSetKey(
   opts: ConfigSetKeyOptions,
   ctx: AgentContext
 ): Promise<void> {
-  if (provider !== 'groq' && provider !== 'openai') {
+  if (provider !== 'groq' && provider !== 'openai' && provider !== 'server') {
     throw new InputError(
-      `Unknown provider: "${provider}". Valid: groq, openai.`
+      `Unknown provider: "${provider}". Valid: groq, openai, server.`
     );
   }
 

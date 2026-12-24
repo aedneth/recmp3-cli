@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const store = new Map<string, string>();
 vi.mock('keytar', () => ({
   default: {
-    getPassword: async (service: string, account: string) => store.get(`${service}:${account}`) ?? null,
+    getPassword: async (service: string, account: string) =>
+      store.get(`${service}:${account}`) ?? null,
     setPassword: async (service: string, account: string, password: string) => {
       store.set(`${service}:${account}`, password);
     },
-    deletePassword: async (service: string, account: string) => store.delete(`${service}:${account}`),
+    deletePassword: async (service: string, account: string) =>
+      store.delete(`${service}:${account}`),
   },
 }));
 

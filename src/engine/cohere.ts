@@ -58,7 +58,40 @@ export interface EngineRequest {
   language?: string;
   mode?: TranscriptMode;
   words?: boolean;
+  /** Aborted before its turn (the client hung up): skipped, never run. */
+  signal?: AbortSignal;
 }
+
+/** «es-MX», «ES», «spa» → «es»; undefined when the model was not trained on it. */
+export function normalizeLanguage(l?: string): string | undefined {
+  if (!l) return undefined;
+  const base = l.toLowerCase().split(/[-_]/)[0];
+  const three: Record<string, string> = {
+    spa: 'es',
+    eng: 'en',
+    fra: 'fr',
+    fre: 'fr',
+    deu: 'de',
+    ger: 'de',
+    ita: 'it',
+    por: 'pt',
+    nld: 'nl',
+    dut: 'nl',
+    pol: 'pl',
+    jpn: 'ja',
+    kor: 'ko',
+    zho: 'zh',
+    chi: 'zh',
+    ara: 'ar',
+    vie: 'vi',
+    ell: 'el',
+    gre: 'el',
+  };
+  const code = three[base] ?? base;
+  return COHERE_LANGUAGES.has(code) ? code : undefined;
+}
+
+export const DEVICES: readonly Device[] = ['webgpu', 'cuda', 'cpu'];
 
 export interface EngineWord {
   word: string;
@@ -161,10 +194,20 @@ export class CohereEngine {
     tjs.env.cacheDir = this.opts.cacheDir;
     if (process.platform === 'linux') pinNvidiaVulkan();
     const errors: string[] = [];
-    for (const device of this.opts.devices ?? ['webgpu', 'cuda', 'cpu']) {
-      const dtype = this.opts.dtype ?? defaultDtype(device);
+    // Without shader-f16 a GPU still runs q4 (f32 activations): try it before
+    // leaving the GPU for the CPU, which is 5x slower.
+    const tries: Array<[Device, Dtype]> = [];
+    for (const device of this.opts.devices ?? DEVICES) {
+      if (this.opts.dtype) tries.push([device, this.opts.dtype]);
+      else {
+        tries.push([device, defaultDtype(device)]);
+        if (device === 'webgpu') tries.push([device, 'q4']);
+      }
+    }
+    for (const [device, dtype] of tries) {
+      let asr: unknown;
       try {
-        const asr = await tjs.pipeline(
+        asr = await tjs.pipeline(
           'automatic-speech-recognition',
           this.model,
           // transformers.js already keeps the decoder KV cache on the GPU. Forcing
@@ -173,7 +216,7 @@ export class CohereEngine {
           { device, dtype }
         );
         // A second of silence proves the device really runs the graph.
-        await asr(new Float32Array(16000), { language: 'en' });
+        await (asr as Pipeline)(new Float32Array(16000), { language: 'en' });
         this.asr = asr as Pipeline;
         this.device = device;
         this.dtype = dtype;
@@ -183,6 +226,8 @@ export class CohereEngine {
           `${device}/${dtype}: ${String(err).split('\n')[0].slice(0, 200)}`
         );
         log.debug(`engine: ${device} failed: ${String(err)}`);
+        // biome-ignore lint/suspicious/noExplicitAny: runtime object.
+        await (asr as any)?.dispose?.().catch?.(() => undefined);
       }
     }
     if (!this.asr)
@@ -194,14 +239,21 @@ export class CohereEngine {
     this.waiting++;
     const run = this.chain.then(async () => {
       this.waiting--;
+      if (req.signal?.aborted) throw new Error('aborted: the client hung up');
+      if (req.audio.length < 1600) {
+        // Under 0.1 s there is nothing to transcribe.
+        return { text: '', durationSec: req.audio.length / 16000, ms: 0 };
+      }
       await this.load();
       const t0 = performance.now();
-      const language =
-        req.language && COHERE_LANGUAGES.has(req.language)
-          ? req.language
-          : undefined;
+      const language = normalizeLanguage(req.language);
+      const sec = req.audio.length / 16000;
       const out = await (this.asr as Pipeline)(req.audio, {
         ...(language ? { language } : {}),
+        // Near-silence can send the decoder into a loop («tú eres tú eres…»
+        // to the token limit, 24-12). Speech runs about 5 tokens a second;
+        // pieces the model takes in one window get a cap well above that.
+        ...(sec <= 35 ? { max_new_tokens: Math.ceil(sec * 12) + 24 } : {}),
         transcript_mode: req.mode ?? 'verbatim',
         ...(req.words ? { return_timestamps: 'word' } : {}),
       });
@@ -215,7 +267,7 @@ export class CohereEngine {
           )
         : undefined;
       return {
-        text: String(out.text ?? '').trim(),
+        text: collapseLoops(String(out.text ?? '').trim()),
         language,
         words,
         durationSec: req.audio.length / 16000,
@@ -295,4 +347,34 @@ export function decodePcmWav(buf: Buffer): Float32Array | undefined {
     off += 8 + len + (len & 1);
   }
   return undefined;
+}
+
+/**
+ * Cuts a decoder loop: a run of 1 to 6 words repeated more than 4 times in a
+ * row keeps 2 copies. Real speech repeats («no no no») but not that often.
+ */
+export function collapseLoops(text: string): string {
+  const words = text.split(/\s+/);
+  if (words.length < 10) return text;
+  for (let n = 1; n <= 6; n++) {
+    for (let i = 0; i + n * 5 <= words.length; i++) {
+      const unit = words
+        .slice(i, i + n)
+        .join(' ')
+        .toLowerCase();
+      let reps = 1;
+      while (
+        words
+          .slice(i + reps * n, i + (reps + 1) * n)
+          .join(' ')
+          .toLowerCase() === unit
+      )
+        reps++;
+      if (reps > 4) {
+        words.splice(i + 2 * n, (reps - 2) * n);
+        return collapseLoops(words.join(' '));
+      }
+    }
+  }
+  return words.join(' ');
 }

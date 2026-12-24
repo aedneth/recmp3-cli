@@ -1,21 +1,29 @@
-# Local speech recognition (Cohere Transcribe 2 Nano) as an OpenAI-compatible API.
-# Install: edit User, the node path and --host (a private-network IP), then
-#   sudo install -m 644 recmp3-serve.service /etc/systemd/system/ && sudo systemctl enable --now recmp3-serve
-# Needs `recmp3 engine install` once as that user. No auth: never bind a public interface.
+# recmp3 serve: local speech recognition (Cohere Transcribe 2 Nano) as an
+# OpenAI-compatible API for your other machines.
+#
+# 1. As the user that will run it: npm i -g recmp3-cli && recmp3 engine install
+# 2. Edit User, ExecStart (the output of `command -v recmp3`) and --host:
+#    a private-network address (Tailscale, LAN). Never a public interface
+#    without --token-file.
+# 3. sudo install -m 644 recmp3-serve.service /etc/systemd/system/
+#    sudo systemctl enable --now recmp3-serve
 [Unit]
 Description=recmp3 serve: local speech recognition API
 After=network-online.target tailscaled.service
 Wants=network-online.target
 
 [Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/recmp3
-ExecStart=/home/ubuntu/opt/node-v25.9.0-linux-x64/bin/node dist/index.js serve --host 100.119.64.111 --port 8771
+User=CHANGE_ME
+ExecStart=/usr/local/bin/recmp3 serve --host CHANGE_ME --port 8771
+# Optional: require a token (clients: recmp3 config set-key server).
+# ExecStart=/usr/local/bin/recmp3 serve --host 0.0.0.0 --port 8771 --token-file /etc/recmp3/token
 Restart=on-failure
 RestartSec=5
 Nice=-2
 MemoryHigh=1200M
 MemoryMax=1600M
+# Idle for hours, the model was paged out to swap and the first phrase took 2-4 s.
+MemorySwapMax=0
 
 [Install]
 WantedBy=multi-user.target

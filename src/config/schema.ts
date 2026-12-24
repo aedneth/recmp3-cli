@@ -23,9 +23,13 @@ export const RecmpConfigSchema = z.object({
       server: z
         .object({
           baseUrl: z.string(),
-          model: z.string().default('Systran/faster-whisper-large-v3'),
+          model: z.string().default('cohere-transcribe-2.0-nano'),
           timeoutMs: z.number().optional(),
           preferred: z.boolean().optional(),
+          /** auto asks the server; cohere skips Whisper prompts and filters. */
+          engine: z.enum(['auto', 'cohere', 'whisper']).default('auto'),
+          /** Cohere only: clean drops fillers («eh», false starts); verbatim keeps them. */
+          mode: z.enum(['clean', 'verbatim']).default('clean'),
         })
         .optional(),
       local: z

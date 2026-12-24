@@ -1,7 +1,7 @@
 import { getApiKey } from '../config/load.js';
 import type { RecmpConfig } from '../config/schema.js';
 import { ConfigError } from '../errors.js';
-import { type Endpoint, endpointKind } from './engine.js';
+import { type Endpoint, endpointKind, probeServer } from './engine.js';
 import { loadVocabulary } from './vocabulary.js';
 
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -20,12 +20,22 @@ export async function buildEndpoints(
   const server = config.provider.server;
   // The self-hosted server leads unless a cloud provider was asked for explicitly.
   if (server?.baseUrl && server.preferred !== false && !providerOverride) {
+    const apiKey = await getApiKey('server');
+    const probe = await probeServer(server.baseUrl, apiKey);
+    const kind =
+      server.engine === 'auto'
+        ? (probe.kind ?? endpointKind(server.model))
+        : server.engine;
     eps.push({
       name: 'server',
       baseUrl: server.baseUrl,
       model: server.model,
-      kind: endpointKind(server.model),
-      timeoutMs: server.timeoutMs ?? 15_000,
+      kind,
+      mode: server.mode,
+      apiKey,
+      // Cohere answers a phrase in ~0.3 s: a dead server must not hold a phrase 15 s.
+      timeoutMs: server.timeoutMs ?? (kind === 'cohere' ? 4000 : 15_000),
+      down: !probe.ok,
     });
   }
 

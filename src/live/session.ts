@@ -185,7 +185,12 @@ export async function transcribeFileLive(
   if (opts.endpoints[0]?.kind === 'cohere') {
     // Cohere splits long audio at quiet points itself: skip the local VAD
     // (8 of 17 s on a 191 s file, 24-12) and send pieces of up to 5 min.
-    const r = await transcribePieces(pcm, opts, onProgress);
+    const cohere = opts.endpoints.filter((e) => e.kind === 'cohere');
+    const r = await transcribePieces(
+      pcm,
+      { ...opts, endpoints: cohere },
+      onProgress
+    );
     if (!r.errors) return r;
   }
   const seg = new Segmenter(segmenterOptions(opts.endpoints, 'file'));
