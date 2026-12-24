@@ -271,9 +271,9 @@ Norvex: norvex, norbex   # brand
 
 You can also list terms under `transcription.vocabulary` in the config file.
 
-### Self-hosted Whisper server (optional)
+### Self-hosted Whisper server (optional, legacy)
 
-A faster-whisper server on a GPU box (OpenAI-compatible, no quota, audio stays on your
+Recommended instead: `recmp3 serve` ([Self-hosted engine](#self-hosted-engine)), faster and with no Python. A faster-whisper server on a GPU box (OpenAI-compatible, no quota, audio stays on your
 network) goes first in the endpoint order; Groq and OpenAI are the fallbacks. Setup and
 runbook: [`docs/homelab-server.md`](docs/homelab-server.md). The server listens on the address
 in the `WHISPER_HOST` environment variable (default `127.0.0.1`, port `WHISPER_PORT`, default
@@ -339,12 +339,25 @@ Audio is captured as WAV 16kHz mono (~2 MB/min). The live path sends short phras
 
 `recmp3 serve` turns any machine into a transcription server for itself or your other machines. It runs [Cohere Transcribe 2 Nano](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX) (450M parameters, 14 languages, word timestamps) with transformers.js and ONNX Runtime: WebGPU on any GPU (Vulkan, Metal or D3D12), CUDA, or the CPU as a last resort. No Python, no CUDA toolkit for WebGPU.
 
+On the machine you dictate on:
+
 ```bash
-recmp3 engine install            # one time: pinned runtime + model (~370 MB)
-recmp3 serve --host <private-ip>  # http://<host>:8771/v1; add --token-file on a shared network
-recmp3 config set provider.server.baseUrl http://<host>:8771/v1
-recmp3 config set provider.server.model cohere-transcribe-2.0-nano
+recmp3 engine install                               # one time: pinned runtime + model (~370 MB)
+recmp3 config set provider.server.baseUrl local     # recmp3 starts the engine itself, quits it after 30 idle min
 ```
+
+Or one GPU machine for all your others:
+
+```bash
+recmp3 engine install
+recmp3 serve --host <private-ip>                    # http://<host>:8771/v1; add --token-file on a shared network
+# on each client:
+recmp3 config set provider.server.baseUrl http://<host>:8771/v1
+recmp3 config set-key server                        # only if the server uses --token-file
+recmp3 doctor --no-mic                              # checks the server and which engine it runs
+```
+
+recmp3 asks the server which engine it runs. With Cohere it sends no Whisper prompt, skips the Whisper hallucination filters, and asks for `transcript_mode=clean` (fillers and false starts removed; set `provider.server.mode verbatim` to keep them). A server that does not answer is skipped for 30 s and Groq/OpenAI take over; phrases that failed everywhere are retried once before the transcript is final.
 
 The API follows OpenAI's `/v1/audio/transcriptions` (`json`, `text`, `verbose_json`, `timestamp_granularities[]=word`) plus `transcript_mode=clean|verbatim`, so other tools can use it too. `GET /health` reports the device and speed. `server/recmp3-serve.service` is a systemd unit.
 
@@ -358,7 +371,11 @@ Measured on an RTX 4050 Laptop (6 GB), same 60 phrases and 31 min of real Spanis
 | faster-whisper large-v3-turbo | 376 ms | 35x |
 | faster-whisper large-v3 | 611 ms | 7x |
 
+**Live:** previews come every 0.8 s, and when you pause, the preview already holds the phrase, so its final text lands about 0.5 s after you stop speaking (1.8 s before). From Enter to text in the clipboard: about 0.3 s. Measured with `scripts/simulate-live.ts`, which plays a recording into a live session at real speed.
+
 With a Cohere server, a file goes in pieces of up to 5 minutes cut at quiet points and gets no Whisper prompt (the model takes none; vocabulary is applied after). A 191 s file takes about 8 s end to end, against 24 s with large-v3. On silence it returns nothing, where Whisper writes «Gracias por ver el video».
+
+**Idle GPUs:** a laptop GPU drops to its lowest clock between requests; the first phrase after a quiet minute can take a little longer. The systemd unit keeps the model out of swap (`MemorySwapMax=0`), which on a busy machine was worth 2-4 s on the first phrase.
 
 On Linux with an NVIDIA card, Vulkan needs the driver's GL/Vulkan package (`libnvidia-gl-<version>`) and `libegl1`; recmp3 points Vulkan at the NVIDIA driver when it finds one, so WebGPU does not fall back to the CPU renderer.
 
@@ -369,8 +386,10 @@ On Linux with an NVIDIA card, Vulkan needs the driver's GL/Vulkan package (`libn
 | v0.1.0 | Core TUI recorder + Groq/OpenAI transcription | ✅ shipped |
 | v0.2.0 | Agent-native: `--json`, MCP server, local Whisper, keychain | ✅ shipped |
 | v1.0.0 | Source auto-detection, graceful MCP shutdown, stable CLI + exit-code contract | ✅ shipped |
-| v2.0.0 | Live phrase-by-phrase transcription, VAD, server/Groq failover, safe polish, `recover`, `calibrate`, `--system` | in review |
-| later | Speaker diarization, plugin SDK for custom providers and templates | planned |
+| v2.0.0 | Live phrase-by-phrase transcription, VAD, server/Groq failover, safe polish, `recover`, `calibrate`, `--system` | ✅ shipped |
+| v2.1.0 | Own engine (`serve`, `engine`, `local`): Cohere Transcribe 2 on any GPU, live edit, half-second finals | ✅ shipped |
+| next | Push-to-talk daemon with a global hotkey and paste at the cursor, gain reapplied from `calibrate`, English/Spanish TUI | planned |
+| later | Speaker diarization, subtitles from word timestamps, plugin SDK for custom providers and templates | planned |
 
 ## Development
 

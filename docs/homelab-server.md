@@ -1,4 +1,6 @@
-# Self-hosted Whisper server
+# Self-hosted Whisper server (legacy)
+
+> Since 2.1.0 the recommended server is `recmp3 serve` (Cohere Transcribe 2 Nano over WebGPU): 2.5x faster per phrase and 7x on long audio on the same RTX 4050, no Python. See the README, "Self-hosted engine". This faster-whisper server still works with recmp3, which detects it and keeps the Whisper prompt and filters for it.
 
 Self-hosted, OpenAI-compatible transcription on any GPU machine you control (the numbers
 below were measured on an RTX 4050 Laptop, 6 GB VRAM, referred to here as `gpu-box`). No cost,

@@ -4,16 +4,39 @@ All notable changes are documented here. This project follows [Keep a Changelog]
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-24
+
+Your own engine. recmp3 runs Cohere Transcribe 2 Nano (open weights, Apache 2.0) on any GPU through WebGPU, on this machine or on one server for all your machines, and the live path was rebuilt around how fast it is. Audited by an independent model (Fable) before release.
+
 ### Added
-- `recmp3 serve`: an OpenAI-compatible transcription server running Cohere Transcribe 2 Nano through transformers.js 4.4.0-next.2 (WebGPU, then CUDA, then CPU). `recmp3 engine install|status|bench` installs the pinned runtime apart from the CLI and measures it. 2.5x faster per phrase and 7x on long audio than faster-whisper large-v3 on the same hardware.
-- A server whose model name contains «cohere» gets no Whisper prompt, and whole files go to it in pieces of up to 5 minutes cut at quiet points instead of VAD phrases (191 s file: 24 s → 8 s).
+
+- **`recmp3 serve`**: an OpenAI-compatible transcription server (`/v1/audio/transcriptions` with `json`, `text`, `verbose_json`, word timestamps and `transcript_mode`) over transformers.js 4.4.0-next.2 and ONNX Runtime. WebGPU first, then CUDA, then the CPU, with `webgpu/q4` tried for GPUs without f16. Optional bearer token (`--token-file`), upload and duration limits, `--idle-exit`, `GET /health`. A generic systemd unit is in `server/`.
+- **`recmp3 engine install | status | bench`**: the runtime and model install apart from the CLI (about 370 MB), pinned to the tested version.
+- **`provider.server.baseUrl local`**: recmp3 starts the engine on this machine on first use (4.5 s cold, then 0.35 s per command) and the engine quits after 30 idle minutes.
+- **Edit the transcript while recording**: press `e` (or Tab) during a live recording to fix words in place. Arrows move, Backspace and Ctrl+W delete, typing inserts, Esc returns to listening, Enter saves. New phrases keep appending at the end. The edited text is what gets polished, copied and saved; the raw transcript stays as `.raw.txt`. One-word fixes to names and terms are learned into `vocabulary.txt`.
+- `recmp3 config set-key server`, `provider.server.engine` (`auto` asks the server) and `provider.server.mode` (`clean` by default).
+- `scripts/simulate-live.ts` plays a recording into a live session with no microphone and reports preview rate, phrase-end-to-final and Enter-to-text.
+
+### Changed
+
+- **Live, on a Cohere server**: previews every 0.8 s; a preview fires when you pause, and if the phrase closes with no new speech that preview is its final. Simulated on 60 s of real dictation: phrase end → final 1.79 s → 0.49 s (median), Enter → text 882 → 291 ms.
+- Measured on an RTX 4050 Laptop against the faster-whisper large-v3 server it replaces: 2.5x faster per phrase (246 vs 611 ms), 7x on long audio (51x vs 7x real time); a 191 s file in 8 s instead of 24 s. On silence it returns nothing where Whisper wrote «Gracias por ver el video».
+- Whole files go to a Cohere server in pieces of up to 5 minutes cut at quiet points, with no local VAD pass.
+- The client probes the server at start, sends Cohere no Whisper prompt and skips the Whisper hallucination filters, gives it a 4 s timeout, parks a failing server for 30 s and retries phrases that failed everywhere once at the end.
+- The plain text is copied before the LLM polish finishes, and the polished text replaces it.
+- Commands load on first use: start-up 1.06 s → 0.09 s.
+- `record --duration`, `--json` and the `recmp3_record` MCP tool use your own server first, like the live flow.
+- `doctor` checks your own server and does not fail on a missing cloud key when that server answers.
+- The server's default model is now `cohere-transcribe-2.0-nano`.
 
 ### Fixed
-- The request timeout for a long piece could be a fraction, which Node refuses: every request on that piece failed.
 
-### Added
-
-- **Edit the transcript while recording**: press `e` (or Tab) during a live recording to fix words in place. Arrows move, Backspace and Ctrl+W delete, typing inserts, Esc returns to listening, Enter saves. New phrases keep appending at the end without moving the cursor. The edited text is what gets polished, copied and saved; the raw transcript stays as `.raw.txt`. One-word fixes to names and terms are learned into `vocabulary.txt`. Pending: a real test with the owner's voice.
+- A request timeout could be a fraction, which Node refuses: every request on a long piece failed.
+- A preview that came back after its phrase closed showed stale gray text; the gray text also blinked out between a phrase closing and its final.
+- «satura» almost never lit up: it looked at 30 ms RMS. It now counts samples at full scale.
+- On near-silence the decoder could loop («tú eres tú eres…») up to the token limit; tokens are capped per window and loops collapsed.
+- A config file with one invalid field was replaced entirely by defaults; now only that field is dropped, with a warning.
+- `engine bench` with no files printed `NaNx`; `engine status` said installed for any runtime version.
 
 ## [2.0.0] — 2026-12-17
 
