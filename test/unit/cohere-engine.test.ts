@@ -186,3 +186,45 @@ describe('LiveTranscriber against a Cohere server', () => {
     expect(seen.length - before).toBe(3);
   });
 });
+
+describe('LiveTranscriber.retryFailed', () => {
+  it('fills a phrase that failed on every endpoint once they answer again', async () => {
+    let calls = 0;
+    const flaky = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        calls++;
+        if (calls <= 2) {
+          res.writeHead(500);
+          return res.end('restarting');
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ text: 'de vuelta' }));
+      });
+    });
+    await new Promise<void>((r) => flaky.listen(0, '127.0.0.1', () => r()));
+    const base = `http://127.0.0.1:${(flaky.address() as AddressInfo).port}/v1`;
+    const tr = new LiveTranscriber({
+      endpoints: [
+        { name: 'server', baseUrl: base, model: 'a', kind: 'cohere' },
+        { name: 'server', baseUrl: base, model: 'b', kind: 'cohere' },
+      ],
+      language: 'es',
+      vocabulary: [],
+    });
+    tr.on('error', () => {});
+    tr.add({
+      index: 0,
+      startSec: 0,
+      samples: new Int16Array(16000),
+      speechSec: 1,
+      speechDb: -20,
+    });
+    await tr.drain();
+    expect(tr.committedText()).toBe('');
+    expect(await tr.retryFailed()).toBe(1);
+    expect(tr.committedText()).toBe('de vuelta');
+    expect(tr.lastError).toBeUndefined();
+    flaky.close();
+  });
+});

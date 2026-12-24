@@ -177,6 +177,7 @@ export class LiveSession extends EventEmitter {
     for (const u of this.segmenter.flush()) this.transcriber.add(u);
     await this.writer.close();
     await this.transcriber.drain();
+    await this.transcriber.retryFailed();
     const segments = this.transcriber.segments();
     if (this.journalTimer) clearTimeout(this.journalTimer);
     rmSync(this.journalPath, { force: true });
@@ -238,6 +239,7 @@ export async function transcribeFileLive(
   for (const u of seg.flush()) tr.add(u);
   tr.on('update', () => onProgress?.(tr.segments().length, tr.segmentCount));
   await tr.drain();
+  await tr.retryFailed();
   return {
     text: tr.committedText(),
     segments: tr.segments(),
@@ -304,6 +306,7 @@ async function transcribePieces(
   }
   tr.on('update', () => onProgress?.(tr.segments().length, tr.segmentCount));
   await tr.drain();
+  await tr.retryFailed();
   return {
     text: tr.committedText(),
     segments: tr.segments(),

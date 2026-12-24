@@ -105,7 +105,7 @@ export class LiveTranscriber extends EventEmitter {
     // A server that did not answer the probe starts parked for 30 s.
     for (const e of opts.endpoints)
       if (e.down && opts.endpoints.length > 1)
-        this.exhausted.set(endpointKey(e), Date.now() + 30_000);
+        this.cooling.set(endpointKey(e), Date.now() + 30_000);
     this.language = opts.language;
     this.concurrency = opts.concurrency ?? 3;
   }
@@ -274,8 +274,11 @@ export class LiveTranscriber extends EventEmitter {
     for (let attempt = 0; attempt < 6; attempt++) {
       const ep = this.pickEndpoint(attempt);
       if (!ep) {
-        // Every endpoint is out of quota: fail fast with a clear reason.
-        lastErr = new Error(this.quotaMessage());
+        // Every endpoint is out of quota or resting after failures: fail fast.
+        const quota = [...this.exhausted.values()].some((t) => t >= Date.now());
+        lastErr = quota
+          ? new Error(this.quotaMessage())
+          : (lastErr ?? new Error('no endpoint answered'));
         break;
       }
       try {
@@ -322,21 +325,49 @@ export class LiveTranscriber extends EventEmitter {
         // A server that fails or times out is parked for 30 s so the next
         // phrases go straight to the fallback instead of waiting on it again.
         if (this.opts.endpoints.length > 1)
-          this.exhausted.set(endpointKey(ep), Date.now() + 30_000);
+          this.cooling.set(endpointKey(ep), Date.now() + 30_000);
         else await sleep(Math.min(500 * 2 ** attempt, 8000));
       }
     }
     this.lastError =
       lastErr instanceof Error ? lastErr.message : String(lastErr);
     this.emit('error', this.lastError);
+    this.failed.set(u.index, u);
     return { ...base, text: '', dropped: `error: ${this.lastError}` };
   }
 
   /** Endpoints parked until a time because their quota ran out. */
   private exhausted = new Map<string, number>();
+  /** Endpoints resting 30 s after a failure (not a quota). */
+  private cooling = new Map<string, number>();
+  /** Utterances every attempt failed on, kept for one last try at the end. */
+  private failed = new Map<number, Utterance>();
+
+  /**
+   * One more pass over phrases that failed (a server restart, a network blip),
+   * with every endpoint allowed again. Without it they are holes in the text.
+   */
+  async retryFailed(): Promise<number> {
+    if (!this.failed.size) return 0;
+    this.cooling.clear();
+    const again = [...this.failed.values()];
+    this.failed.clear();
+    for (const u of again) {
+      this.results.delete(u.index);
+      this.queue.push(u);
+    }
+    this.pump();
+    await this.drain();
+    if (!this.failed.size) this.lastError = undefined;
+    return again.length - this.failed.size;
+  }
 
   private isParked(e: Endpoint): boolean {
-    return (this.exhausted.get(endpointKey(e)) ?? 0) >= Date.now();
+    const k = endpointKey(e);
+    return (
+      Math.max(this.exhausted.get(k) ?? 0, this.cooling.get(k) ?? 0) >=
+      Date.now()
+    );
   }
 
   private pickEndpoint(attempt: number): Endpoint | undefined {
@@ -347,7 +378,10 @@ export class LiveTranscriber extends EventEmitter {
   }
 
   quotaMessage(): string {
-    const until = Math.min(...this.exhausted.values());
+    const until = Math.min(
+      ...this.exhausted.values(),
+      ...this.cooling.values()
+    );
     const min = Math.max(1, Math.round((until - Date.now()) / 60_000));
     return `Transcription quota used up on every endpoint (next one frees in about ${min} min). Audio is saved; run "recmp3 transcribe last" later, or set up the self-hosted server.`;
   }
