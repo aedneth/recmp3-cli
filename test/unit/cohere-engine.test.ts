@@ -142,4 +142,47 @@ describe('LiveTranscriber against a Cohere server', () => {
     expect(tr.committedText()).toBe('hola mundo');
     expect(seen.every((s) => !s.prompt)).toBe(true);
   });
+
+  it('reuses a preview as the final when the phrase closed with no new speech', async () => {
+    const before = seen.length;
+    const tr = new LiveTranscriber({
+      endpoints: [
+        {
+          name: 'server',
+          baseUrl: url,
+          model: 'cohere-transcribe-2.0-nano',
+          kind: 'cohere',
+        },
+      ],
+      language: 'es',
+      vocabulary: [],
+    });
+    const samples = new Int16Array(32_000);
+    expect(tr.previewOpen(samples, '0:40')).toBe(true);
+    tr.add({
+      index: 0,
+      startSec: 0,
+      samples,
+      speechSec: 2,
+      speechDb: -20,
+      tag: '0:40',
+    });
+    await tr.drain();
+    expect(tr.committedText()).toBe('hola mundo');
+    expect(tr.reused).toBe(1);
+    expect(seen.length - before).toBe(1); // the preview was the only request
+    // A different tag (more speech came after the preview) asks again.
+    tr.previewOpen(samples, '0:41');
+    tr.add({
+      index: 1,
+      startSec: 2,
+      samples,
+      speechSec: 2,
+      speechDb: -20,
+      tag: '0:50',
+    });
+    await tr.drain();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(seen.length - before).toBe(3);
+  });
 });

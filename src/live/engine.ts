@@ -89,6 +89,12 @@ export class LiveTranscriber extends EventEmitter {
   private partialBusy = false;
   private partialPausedUntil = 0;
   private partialText = '';
+  /** Utterance the shown preview belongs to; it stays until that final lands. */
+  private partialFor = -1;
+  /** Latest preview: reused as the final when the phrase closes with no new speech. */
+  private lastPreview?: { tag: string; text: Promise<string | undefined> };
+  /** Finals taken from a preview instead of a new request. */
+  reused = 0;
   language?: string;
   readonly concurrency: number;
   lastError?: string;
@@ -114,8 +120,47 @@ export class LiveTranscriber extends EventEmitter {
 
   add(u: Utterance): void {
     this.expected++;
+    const p = this.lastPreview;
+    if (
+      u.tag &&
+      p?.tag === u.tag &&
+      this.opts.endpoints[0]?.kind === 'cohere'
+    ) {
+      // The preview already heard all of this phrase's speech: its text is the
+      // final, so the phrase lands as soon as the pause is detected.
+      this.lastPreview = undefined;
+      this.inFlight++;
+      p.text
+        .then((text) => {
+          if (text === undefined) return void this.queue.unshift(u);
+          this.reused++;
+          this.results.set(u.index, {
+            index: u.index,
+            startSec: u.startSec,
+            endSec: u.endSec ?? u.startSec + u.samples.length / 16000,
+            text,
+            endpoint: this.opts.endpoints[0].name,
+            latencyMs: 0,
+          });
+          if (this.partialFor === u.index || this.partialFor === -1) {
+            this.partialText = '';
+            this.partialFor = -1;
+          }
+        })
+        .finally(() => {
+          this.inFlight--;
+          this.emit('update');
+          this.pump();
+          if (this.pending === 0) {
+            for (const w of this.idleWaiters.splice(0)) w();
+          }
+        });
+      return;
+    }
     this.queue.push(u);
-    this.partialText = '';
+    // The preview stays on screen until this utterance's final replaces it,
+    // so the gray text does not blink out for the 0.3 s in between.
+    if (this.partialText) this.partialFor = u.index;
     this.pump();
     this.emit('update');
   }
@@ -144,19 +189,30 @@ export class LiveTranscriber extends EventEmitter {
    * Best-effort preview of the open utterance: at most one request in flight,
    * backs off entirely for a while after any rate limit.
    */
-  previewOpen(samples: Int16Array): void {
-    if (this.partialBusy || Date.now() < this.partialPausedUntil) return;
-    if (this.queue.length > 0 || this.inFlight >= this.concurrency) return;
+  previewOpen(samples: Int16Array, tag?: string): boolean {
+    if (this.partialBusy || Date.now() < this.partialPausedUntil) return false;
+    if (this.queue.length > 0 || this.inFlight >= this.concurrency)
+      return false;
     const ep = this.opts.endpoints[0];
     // Previews only on your own server: cloud quotas are tight.
-    if (ep.name !== 'server' || this.isParked(ep)) return;
+    if (ep.name !== 'server' || this.isParked(ep)) return false;
     this.partialBusy = true;
     const forUtterance = this.expected;
-    this.request(ep, samples, this.committedText())
+    const req = this.request(ep, samples, this.committedText());
+    if (tag)
+      this.lastPreview = {
+        tag,
+        text: req.then(
+          (r) => r.text,
+          () => undefined
+        ),
+      };
+    req
       .then((r) => {
         // The utterance closed meanwhile: its final text is on the way.
         if (this.expected === forUtterance && this.queue.length === 0) {
           this.partialText = r.text;
+          this.partialFor = -1;
           this.emit('update');
         }
       })
@@ -167,6 +223,7 @@ export class LiveTranscriber extends EventEmitter {
       .finally(() => {
         this.partialBusy = false;
       });
+    return true;
   }
 
   /** Resolves when every queued utterance has a result. */
@@ -181,7 +238,13 @@ export class LiveTranscriber extends EventEmitter {
       if (!u) break;
       this.inFlight++;
       this.transcribe(u)
-        .then((r) => this.results.set(u.index, r))
+        .then((r) => {
+          this.results.set(u.index, r);
+          if (this.partialFor === u.index) {
+            this.partialText = '';
+            this.partialFor = -1;
+          }
+        })
         .finally(() => {
           this.inFlight--;
           this.emit('update');

@@ -47,13 +47,26 @@ export class LiveSession extends EventEmitter {
   /** Per-frame "voice detected" flags aligned with `levels` (from the VAD). */
   readonly voiced: boolean[] = [];
   peakDb = -100;
+  /** Share of samples at full scale over the last ~2 s (0..1). */
+  clipRatio = 0;
+  private clipped = 0;
+  private counted = 0;
   private lastPartialAt = 0;
+  private lastPreviewTag?: string;
+  /** A Cohere server answers in ~0.3 s: previews can come about every 0.8 s. */
+  private readonly previewEveryMs: number;
+  private readonly fast: boolean;
+  private readonly previewAfterSec: number;
   private silentSince = Date.now();
   private stopped = false;
 
   constructor(private opts: SessionOptions) {
     super();
     this.writer = new WavFileWriter(opts.outputPath);
+    const fast = opts.endpoints[0]?.kind === 'cohere';
+    this.fast = fast;
+    this.previewEveryMs = fast ? 800 : 2500;
+    this.previewAfterSec = fast ? 0.8 : 1.5;
     this.segmenter = new Segmenter(segmenterOptions(opts.endpoints));
     this.transcriber = new LiveTranscriber({
       endpoints: opts.endpoints,
@@ -123,17 +136,35 @@ export class LiveSession extends EventEmitter {
       this.voiced.splice(0, this.voiced.length - 600);
     }
     this.peakDb -= 0.5; // slow peak decay
+    // Clipping is about samples at full scale, not loudness: RMS over 30 ms
+    // never reached -1 dB even on recordings with half their samples clipped.
+    for (let i = 0; i < samples.length; i++) {
+      const v = samples[i];
+      if (v >= 32_000 || v <= -32_000) this.clipped++;
+    }
+    this.counted += samples.length;
+    if (this.counted >= 32_000) {
+      this.clipRatio = this.clipped / this.counted;
+      this.clipped = 0;
+      this.counted = 0;
+    }
 
     for (const u of this.segmenter.push(samples)) this.transcriber.add(u);
 
+    const tag = this.segmenter.openTag;
+    // When the voice stops, preview at once: if the pause then closes the
+    // phrase, that preview is its final and no second request is needed.
+    const pauseStarted =
+      this.fast && !this.segmenter.speaking && tag !== this.lastPreviewTag;
     if (
       this.opts.partials &&
       this.segmenter.openHasSpeech &&
-      this.segmenter.openSec >= 1.5 &&
-      Date.now() - this.lastPartialAt > 2500
+      this.segmenter.openSec >= this.previewAfterSec &&
+      (pauseStarted || Date.now() - this.lastPartialAt > this.previewEveryMs) &&
+      this.transcriber.previewOpen(this.segmenter.openSamples(), tag)
     ) {
       this.lastPartialAt = Date.now();
-      this.transcriber.previewOpen(this.segmenter.openSamples());
+      this.lastPreviewTag = tag;
     }
     this.emit('level');
   }

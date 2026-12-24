@@ -301,7 +301,8 @@ const LiveRecorder: React.FC<{
 
   const live = phase === 'recording' || phase === 'paused';
   const silent = live && phase === 'recording' && session.silentForSec > 4;
-  const clipping = session.peakDb > -1;
+  // 0.5 % of samples at full scale is audible distortion and costs accuracy.
+  const clipping = session.clipRatio > 0.005;
 
   editWidth.current = inner;
   if (buf.active) buf.absorb(tr.segments());

@@ -44,6 +44,8 @@ export interface Utterance {
   samples: Int16Array;
   /** Seconds of frames judged as speech inside the utterance. */
   speechSec: number;
+  /** Same value as `openTag` had while this was the open phrase with all its speech. */
+  tag?: string;
   /** Mean dBFS of the speech frames (used to spot near-silent segments). */
   speechDb: number;
   /**
@@ -181,6 +183,16 @@ export class Segmenter {
 
   get openHasSpeech(): boolean {
     return this.speechWins >= this.minSpeechWins;
+  }
+
+  /**
+   * Identifies the open phrase and how much speech it holds. A preview taken
+   * with the same tag as a closed utterance heard exactly the same speech.
+   */
+  get openTag(): string | undefined {
+    return this.wins.length
+      ? `${this.wins[0].at}:${this.speechWins}`
+      : undefined;
   }
 
   /** Copy of the open utterance's audio (for live partial transcription). */
@@ -382,6 +394,7 @@ export class Segmenter {
       endSec: (last.at + last.pcm.length) / SAMPLE_RATE,
       samples: concat(cut),
       speechSec: speech * WIN_SEC,
+      tag: `${cut[0].at}:${speech}`,
       speechDb: dbSum / speech,
       cut: why,
     };
