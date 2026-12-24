@@ -372,6 +372,10 @@ async function recordLive(
     polish: Boolean(polish),
     willCopy: opts.copy !== false && config.ui.clipboardOnTranscribe,
     onPolish: polish,
+    onEarlyText:
+      opts.copy !== false && config.ui.clipboardOnTranscribe
+        ? (text) => void copyToClipboard(text).catch(() => undefined)
+        : undefined,
   });
 
   if (outcome.cancelled) {

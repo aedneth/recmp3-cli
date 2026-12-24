@@ -29,6 +29,8 @@ export interface LiveRecorderInfo {
   /** Whether the caller will copy the final text to the clipboard. */
   willCopy?: boolean;
   onPolish?: (raw: string) => Promise<string>;
+  /** Called with the text before polishing, so it can be pasted at once. */
+  onEarlyText?: (text: string) => void;
 }
 
 export interface LiveRecorderOutcome {
@@ -144,6 +146,9 @@ const LiveRecorder: React.FC<{
       const edited = buf.active && finalText !== result.text;
       let polished = false;
       if (info.polish && info.onPolish && finalText) {
+        // The polish takes 0.3-0.4 s (24-12): the plain text goes out first
+        // and the polished one replaces it.
+        info.onEarlyText?.(finalText);
         setPhase('polishing');
         try {
           const p = await info.onPolish(finalText);
