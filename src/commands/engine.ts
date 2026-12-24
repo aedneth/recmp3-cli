@@ -6,6 +6,7 @@ import {
   ENGINE_VERSION,
   decodePcmWav,
   engineInstalled,
+  installedEngineVersion,
 } from '../engine/cohere.js';
 import { enginePaths, installEngine } from '../engine/install.js';
 
@@ -35,13 +36,25 @@ export async function runEngine(
     return;
   }
   if (action === 'status') {
-    const ok = engineInstalled(p.engineDir);
+    const have = installedEngineVersion(p.engineDir);
+    const state =
+      have === ENGINE_VERSION
+        ? pc.green('installed')
+        : have
+          ? pc.yellow(
+              `runtime ${have} installed, ${ENGINE_VERSION} expected: run recmp3 engine install`
+            )
+          : pc.yellow('not installed: run recmp3 engine install');
     process.stdout.write(
-      `${ok ? pc.green('installed') : pc.yellow('not installed')} · runtime ${ENGINE_VERSION} · ${p.engineDir}\n`
+      `${state} · runtime ${ENGINE_VERSION} · ${p.engineDir}\n`
     );
     return;
   }
   if (action === 'bench') {
+    if (!files.length)
+      throw new Error(
+        'Give one or more 16 kHz WAV files: recmp3 engine bench a.wav b.wav'
+      );
     const e = new CohereEngine({
       ...p,
       devices: opts.device?.split(',') as Device[] | undefined,

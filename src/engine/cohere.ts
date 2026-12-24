@@ -121,15 +121,29 @@ export function defaultDtype(device: Device): Dtype {
   return device === 'cpu' ? 'q4' : 'q4f16';
 }
 
+/** Version of the runtime installed in `engineDir`, if any. */
+export function installedEngineVersion(engineDir: string): string | undefined {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          engineDir,
+          'node_modules',
+          ...ENGINE_PACKAGE.split('/'),
+          'package.json'
+        ),
+        'utf8'
+      )
+    ) as { version?: string };
+    return pkg.version;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Installed at the version this recmp3 was tested with. */
 export function engineInstalled(engineDir: string): boolean {
-  return fs.existsSync(
-    path.join(
-      engineDir,
-      'node_modules',
-      ...ENGINE_PACKAGE.split('/'),
-      'package.json'
-    )
-  );
+  return installedEngineVersion(engineDir) === ENGINE_VERSION;
 }
 
 async function loadRuntime(engineDir: string) {

@@ -228,7 +228,7 @@ export async function runServe(opts: ServeOptions): Promise<void> {
         form.get('transcript_mode') ?? 'verbatim'
       ) as TranscriptMode;
       if (mode !== 'clean' && mode !== 'verbatim')
-        throw new HttpError(400, `transcript_mode must be clean or verbatim`);
+        throw new HttpError(400, 'transcript_mode must be clean or verbatim');
       const language =
         String(form.get('language') ?? '').toLowerCase() || undefined;
       const words = form

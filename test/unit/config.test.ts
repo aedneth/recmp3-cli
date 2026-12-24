@@ -62,3 +62,19 @@ describe('config env overrides', () => {
     expect(cfg.audio.source).toBe('default');
   });
 });
+
+describe('parseKeepingValid', () => {
+  it('drops only the invalid field and keeps the rest', async () => {
+    const { parseKeepingValid } = await import('../../src/config/load.js');
+    const c = parseKeepingValid({
+      provider: {
+        default: 'nope',
+        server: { baseUrl: 'http://gpu:8771/v1', mode: 'clean' },
+      },
+      transcription: { defaultLanguage: 'es' },
+    });
+    expect(c.provider.default).toBe('groq');
+    expect(c.provider.server?.baseUrl).toBe('http://gpu:8771/v1');
+    expect(c.transcription.defaultLanguage).toBe('es');
+  });
+});

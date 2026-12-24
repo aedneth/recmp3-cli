@@ -72,8 +72,7 @@ export async function loadConfig(): Promise<RecmpConfig> {
     }
   }
 
-  const parsed = RecmpConfigSchema.safeParse(raw);
-  const base = parsed.success ? parsed.data : RecmpConfigSchema.parse({});
+  const base = parseKeepingValid(raw);
 
   // Set default recording dir if not configured
   if (!base.output.recordingDir) {
@@ -132,4 +131,33 @@ export async function getApiKey(
   if (fromEnv) return fromEnv;
   const { getSecret } = await import('../secrets/keychain.js');
   return getSecret(ENV_VAR[provider]);
+}
+
+/**
+ * A bad field costs only that field: it is dropped (with a warning) and the
+ * rest of the file is kept, instead of the whole config falling back to defaults.
+ */
+export function parseKeepingValid(raw: unknown): RecmpConfig {
+  let value: unknown = structuredClone(raw ?? {});
+  for (let round = 0; round < 20; round++) {
+    const parsed = RecmpConfigSchema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    for (const issue of parsed.error.issues) {
+      const path = issue.path.map(String);
+      process.stderr.write(
+        `recmp3: ignoring config ${path.join('.') || '(root)'}: ${issue.message}\n`
+      );
+      if (!path.length) {
+        value = {};
+        break;
+      }
+      let node = value as Record<string, unknown>;
+      for (const k of path.slice(0, -1)) {
+        if (typeof node?.[k] !== 'object' || node[k] === null) break;
+        node = node[k] as Record<string, unknown>;
+      }
+      if (node && typeof node === 'object') delete node[path[path.length - 1]];
+    }
+  }
+  return RecmpConfigSchema.parse({});
 }
