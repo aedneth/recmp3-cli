@@ -219,6 +219,9 @@ program
   .option('--max-mb <n>', 'Largest upload in MB (default 200)', (v) =>
     Number(v)
   )
+  .option('--idle-exit <min>', 'Quit after this many idle minutes', (v) =>
+    Number(v)
+  )
   .action(async (opts) => {
     await handleError('serve', () => runServe(opts));
   });

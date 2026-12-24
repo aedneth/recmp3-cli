@@ -1,5 +1,6 @@
 import { getApiKey } from '../config/load.js';
 import type { RecmpConfig } from '../config/schema.js';
+import { LOCAL_URL, ensureLocalServer } from '../engine/autostart.js';
 import { ConfigError } from '../errors.js';
 import { type Endpoint, endpointKind, probeServer } from './engine.js';
 import { loadVocabulary } from './vocabulary.js';
@@ -20,15 +21,19 @@ export async function buildEndpoints(
   const server = config.provider.server;
   // The self-hosted server leads unless a cloud provider was asked for explicitly.
   if (server?.baseUrl && server.preferred !== false && !providerOverride) {
-    const apiKey = await getApiKey('server');
-    const probe = await probeServer(server.baseUrl, apiKey);
+    const local = server.baseUrl === 'local';
+    const baseUrl = local ? LOCAL_URL : server.baseUrl;
+    // «local»: the engine on this machine, started in the background on first use.
+    if (local) await ensureLocalServer();
+    const apiKey = local ? undefined : await getApiKey('server');
+    const probe = await probeServer(baseUrl, apiKey);
     const kind =
       server.engine === 'auto'
         ? (probe.kind ?? endpointKind(server.model))
         : server.engine;
     eps.push({
       name: 'server',
-      baseUrl: server.baseUrl,
+      baseUrl,
       model: server.model,
       kind,
       mode: server.mode,
@@ -70,7 +75,7 @@ export async function buildEndpoints(
   }
   if (eps.length === 0) {
     throw new ConfigError(
-      'No transcription endpoint available. Run: recmp3 config set-key groq --key <key>'
+      'No transcription endpoint available. Either transcribe on this machine (recmp3 engine install, then recmp3 config set provider.server.baseUrl local) or use the cloud (recmp3 config set-key groq --key <key>).'
     );
   }
   return eps;

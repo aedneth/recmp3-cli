@@ -29,6 +29,8 @@ export interface ServeOptions {
   maxMb?: number;
   /** Longest audio in seconds (default 3 h). */
   maxSec?: number;
+  /** Quit after this many minutes without a request (0 = never). */
+  idleExit?: number;
 }
 
 class HttpError extends Error {
@@ -159,12 +161,23 @@ export async function runServe(opts: ServeOptions): Promise<void> {
     `${pc.green('Ready')} on ${engine.device}/${engine.dtype} in ${(engine.loadMs / 1000).toFixed(1)} s · http://${host}:${port}/v1\n`
   );
 
+  let lastRequestAt = Date.now();
+  if (opts.idleExit && opts.idleExit > 0) {
+    const idleMs = opts.idleExit * 60_000;
+    setInterval(() => {
+      if (engine.queued === 0 && Date.now() - lastRequestAt > idleMs) {
+        process.stderr.write(`Idle for ${opts.idleExit} min: stopping.\n`);
+        void stop();
+      }
+    }, 30_000).unref();
+  }
   let served = 0;
   let audioSec = 0;
   let busyMs = 0;
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
+    if (url.pathname !== '/health') lastRequestAt = Date.now();
     try {
       if (req.method === 'GET' && url.pathname === '/health') {
         return json(res, 200, {
@@ -297,7 +310,7 @@ export async function runServe(opts: ServeOptions): Promise<void> {
     server.once('error', reject);
     server.listen(port, host, () => resolve());
   });
-  const stop = async () => {
+  async function stop() {
     // Finish the requests in flight (at most 10 s), then free the GPU.
     await Promise.race([
       new Promise((r) => server.close(r)),
@@ -305,7 +318,7 @@ export async function runServe(opts: ServeOptions): Promise<void> {
     ]);
     await engine.dispose();
     process.exit(0);
-  };
+  }
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   await new Promise(() => undefined);
