@@ -1,7 +1,7 @@
 import { getApiKey } from '../config/load.js';
 import type { RecmpConfig } from '../config/schema.js';
 import { ConfigError } from '../errors.js';
-import type { Endpoint } from './engine.js';
+import { type Endpoint, endpointKind } from './engine.js';
 import { loadVocabulary } from './vocabulary.js';
 
 const GROQ = 'https://api.groq.com/openai/v1';
@@ -24,6 +24,7 @@ export async function buildEndpoints(
       name: 'server',
       baseUrl: server.baseUrl,
       model: server.model,
+      kind: endpointKind(server.model),
       timeoutMs: server.timeoutMs ?? 15_000,
     });
   }
@@ -88,11 +89,19 @@ export async function polishKey(): Promise<string | undefined> {
  * (fewer requests) while staying far below the long-form length where Whisper
  * starts cutting words.
  */
-export function segmenterOptions(endpoints: Endpoint[]): {
+export function segmenterOptions(
+  endpoints: Endpoint[],
+  use: 'live' | 'file' = 'live'
+): {
   minSec: number;
   targetSec?: number;
   maxSec: number;
 } {
+  // A whole file on the self-hosted server: nobody waits for each phrase, so
+  // fewer, longer pieces (Cohere Transcribe takes up to 35 s at once). 24-12:
+  // 191 s of speech in 17 s with 3.5/20 s phrases.
+  if (use === 'file' && endpoints[0]?.name === 'server')
+    return { minSec: 16, targetSec: 24, maxSec: 30 };
   // Phase 2 eval: server 3.5/20 s (6.9 % WER, 5 req/min), cloud 12/18/26 s (2.7 req/min).
   return endpoints[0]?.name === 'server'
     ? { minSec: 3.5, maxSec: 20 }

@@ -5,6 +5,13 @@ All notable changes are documented here. This project follows [Keep a Changelog]
 ## [Unreleased]
 
 ### Added
+- `recmp3 serve`: an OpenAI-compatible transcription server running Cohere Transcribe 2 Nano through transformers.js 4.4.0-next.2 (WebGPU, then CUDA, then CPU). `recmp3 engine install|status|bench` installs the pinned runtime apart from the CLI and measures it. 2.5x faster per phrase and 7x on long audio than faster-whisper large-v3 on the same hardware.
+- A server whose model name contains «cohere» gets no Whisper prompt, and whole files go to it in pieces of up to 5 minutes cut at quiet points instead of VAD phrases (191 s file: 24 s → 8 s).
+
+### Fixed
+- The request timeout for a long piece could be a fraction, which Node refuses: every request on that piece failed.
+
+### Added
 
 - **Edit the transcript while recording**: press `e` (or Tab) during a live recording to fix words in place. Arrows move, Backspace and Ctrl+W delete, typing inserts, Esc returns to listening, Enter saves. New phrases keep appending at the end without moving the cursor. The edited text is what gets polished, copied and saved; the raw transcript stays as `.raw.txt`. One-word fixes to names and terms are learned into `vocabulary.txt`. Pending: a real test with the owner's voice.
 

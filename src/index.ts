@@ -12,10 +12,12 @@ import {
   runConfigShow,
 } from './commands/config.js';
 import { runDoctor } from './commands/doctor.js';
+import { runEngine } from './commands/engine.js';
 import { runManifest } from './commands/manifest.js';
 import { listTemplates, runPrompt } from './commands/prompt.js';
 import { runRecord } from './commands/record.js';
 import { runRecover } from './commands/recover.js';
+import { runServe } from './commands/serve.js';
 import { runSources } from './commands/sources.js';
 import { runTranscribe } from './commands/transcribe.js';
 import { ExitCode, RecmpError } from './errors.js';
@@ -152,6 +154,38 @@ program
   });
 
 // sources command
+program
+  .command('serve')
+  .description(
+    'Serve local speech recognition (Cohere Transcribe 2) as an OpenAI-compatible API for this machine or your network'
+  )
+  .option(
+    '--host <addr>',
+    'Address to bind (default 127.0.0.1; use a private-network IP to share it)'
+  )
+  .option('--port <n>', 'Port (default 8771)', (v) => Number(v))
+  .option('--model <id>', 'Model repo (default the Nano ONNX build)')
+  .option('--device <list>', 'Devices to try in order: webgpu,cuda,cpu')
+  .option('--dtype <type>', 'q4f16, q4 or fp32 (default by device)')
+  .option('--max-queue <n>', 'Requests waiting before 503 (default 16)', (v) =>
+    Number(v)
+  )
+  .action(async (opts) => {
+    await handleError('serve', () => runServe(opts));
+  });
+
+program
+  .command('engine <action>')
+  .description(
+    'Local engine: "install" (once, about 400 MB), "status", or "bench <wav...>"'
+  )
+  .argument('[files...]', 'WAV files for bench')
+  .option('--device <list>', 'Devices to try in order: webgpu,cuda,cpu')
+  .option('--lang <code>', 'Language code')
+  .action(async (action, files, opts) => {
+    await handleError('engine', () => runEngine(action, files, opts));
+  });
+
 program
   .command('sources')
   .description('List available audio input sources for your OS')

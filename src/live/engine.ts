@@ -12,6 +12,12 @@ export interface Endpoint {
   model: string;
   apiKey?: string;
   timeoutMs?: number;
+  /** Cohere Transcribe takes no prompt and handles long audio itself. */
+  kind?: 'whisper' | 'cohere';
+}
+
+export function endpointKind(model: string): 'whisper' | 'cohere' {
+  return /cohere/i.test(model) ? 'cohere' : 'whisper';
 }
 
 export interface SegmentResult {
@@ -256,11 +262,14 @@ export class LiveTranscriber extends EventEmitter {
     if (this.language) form.append('language', this.language);
     // Short phrases get no previous text: large-v3 "finishes" them by copying it.
     const context = samples.length < 16000 * 4 ? '' : previous;
-    const prompt = buildWhisperPrompt({
-      language: this.language,
-      vocabulary: this.opts.vocabulary,
-      previous: context,
-    });
+    const prompt =
+      ep.kind === 'cohere'
+        ? ''
+        : buildWhisperPrompt({
+            language: this.language,
+            vocabulary: this.opts.vocabulary,
+            previous: context,
+          });
     if (prompt) form.append('prompt', prompt);
 
     const res = await fetch(
@@ -269,7 +278,10 @@ export class LiveTranscriber extends EventEmitter {
         method: 'POST',
         headers: ep.apiKey ? { Authorization: `Bearer ${ep.apiKey}` } : {},
         body: form,
-        signal: AbortSignal.timeout(ep.timeoutMs ?? 30_000),
+        // Long pieces (whole-file mode) get 0.2 s more per second of audio.
+        signal: AbortSignal.timeout(
+          Math.round((ep.timeoutMs ?? 30_000) + (samples.length / 16000) * 200)
+        ),
       }
     );
     if (res.status === 429) {

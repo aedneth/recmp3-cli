@@ -29,6 +29,7 @@ power cut costs you at most the last few seconds (see [`recover`](#recmp3-recove
 - **Cross-platform:** Linux (PulseAudio/PipeWire), macOS (AVFoundation), Windows (DirectShow)
 - **Agent-native:** global `--json` envelopes, `--yes`, deterministic exit codes, stdin/stdout piping, a discoverable `manifest`, and an MCP server — see [Agent & scripting use](#agent--scripting-use)
 - **Local option:** `--provider local-whisper` transcribes on-device via whisper.cpp (no upload)
+- **Own speech server:** `recmp3 serve` runs Cohere Transcribe 2 Nano (open weights, Apache 2.0) on any GPU through WebGPU, or on the CPU, behind an OpenAI-compatible API — see [Self-hosted engine](#self-hosted-engine)
 
 ## Requirements
 
@@ -331,6 +332,33 @@ Environment variables override config file values:
 | local-whisper | whisper.cpp GGML model | unlimited | **no (on-device)** |
 
 Audio is captured as WAV 16kHz mono (~2 MB/min). The live path sends short phrases, so there is no file-size ceiling; the legacy whole-file path (`--legacy`) chunks recordings over the provider limit automatically. Groq's free tier allows about 100 requests per day per model, which the endpoint failover accounts for.
+
+## Self-hosted engine
+
+`recmp3 serve` turns any machine into a transcription server for itself or your other machines. It runs [Cohere Transcribe 2 Nano](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX) (450M parameters, 14 languages, word timestamps) with transformers.js and ONNX Runtime: WebGPU on any GPU (Vulkan, Metal or D3D12), CUDA, or the CPU as a last resort. No Python, no CUDA toolkit for WebGPU.
+
+```bash
+recmp3 engine install            # one time: pinned runtime + model (~370 MB)
+recmp3 serve --host 0.0.0.0      # http://<host>:8771/v1, no auth: use a private network
+recmp3 config set provider.server.baseUrl http://<host>:8771/v1
+recmp3 config set provider.server.model cohere-transcribe-2.0-nano
+```
+
+The API follows OpenAI's `/v1/audio/transcriptions` (`json`, `text`, `verbose_json`, `timestamp_granularities[]=word`) plus `transcript_mode=clean|verbatim`, so other tools can use it too. `GET /health` reports the device and speed. `server/recmp3-serve.service` is a systemd unit.
+
+Measured on an RTX 4050 Laptop (6 GB), same 60 phrases and 31 min of real Spanish dictation:
+
+| Engine | Median phrase | Speed on long audio |
+|---|---|---|
+| Cohere 2 Nano, WebGPU q4f16 | 246 ms | 51x real time |
+| Cohere 2 Nano, CUDA q4f16 | 265 ms | 44x |
+| Cohere 2 Nano, CPU q4 (12 cores) | 1.3 s | 6x |
+| faster-whisper large-v3-turbo | 376 ms | 35x |
+| faster-whisper large-v3 | 611 ms | 7x |
+
+With a Cohere server, a file goes in pieces of up to 5 minutes cut at quiet points and gets no Whisper prompt (the model takes none; vocabulary is applied after). A 191 s file takes about 8 s end to end, against 24 s with large-v3. On silence it returns nothing, where Whisper writes «Gracias por ver el video».
+
+On Linux with an NVIDIA card, Vulkan needs the driver's GL/Vulkan package (`libnvidia-gl-<version>`) and `libegl1`; recmp3 points Vulkan at the NVIDIA driver when it finds one, so WebGPU does not fall back to the CPU renderer.
 
 ## Roadmap
 

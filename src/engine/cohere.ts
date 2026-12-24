@@ -1,0 +1,298 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { log } from '../log.js';
+
+/**
+ * Local speech recognition with Cohere Transcribe 2 (Apache 2.0) through
+ * transformers.js + ONNX Runtime. Runs on any GPU with WebGPU (Vulkan on Linux,
+ * Metal on macOS, D3D12 on Windows), on NVIDIA through CUDA, or on the CPU.
+ *
+ * The runtime (~400 MB with its native binaries) is not a dependency of the
+ * CLI: `recmp3 engine install` puts it in its own folder, so users who only
+ * call a cloud API never download it.
+ */
+
+export const ENGINE_PACKAGE = '@huggingface/transformers';
+/** First release line with `cohere_asr_v2` and the WebGPU encoder-cache fix. */
+export const ENGINE_VERSION = '4.4.0-next.2';
+
+export const COHERE_MODELS = {
+  nano: 'onnx-community/cohere-transcribe-2.0-nano-ONNX',
+  full: 'onnx-community/cohere-transcribe-2.0-ONNX',
+} as const;
+
+/** Languages the model was trained on; anything else goes to auto-detection. */
+export const COHERE_LANGUAGES = new Set([
+  'ar',
+  'de',
+  'el',
+  'en',
+  'es',
+  'fr',
+  'it',
+  'ja',
+  'ko',
+  'nl',
+  'pl',
+  'pt',
+  'vi',
+  'zh',
+]);
+
+export type Device = 'webgpu' | 'cuda' | 'cpu';
+export type Dtype = 'q4f16' | 'q4' | 'fp32';
+export type TranscriptMode = 'verbatim' | 'clean';
+
+export interface EngineOptions {
+  model?: string;
+  /** Order to try. Default: webgpu, cuda, cpu. */
+  devices?: Device[];
+  dtype?: Dtype;
+  engineDir: string;
+  cacheDir: string;
+}
+
+export interface EngineRequest {
+  audio: Float32Array; // 16 kHz mono
+  language?: string;
+  mode?: TranscriptMode;
+  words?: boolean;
+}
+
+export interface EngineWord {
+  word: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface EngineResult {
+  text: string;
+  language?: string;
+  words?: EngineWord[];
+  durationSec: number;
+  ms: number;
+}
+
+interface PipelineOutput {
+  text?: string;
+  chunks?: Array<{ text: string; timestamp: [number, number] }>;
+}
+type Pipeline = (
+  audio: Float32Array,
+  opts: Record<string, unknown>
+) => Promise<PipelineOutput>;
+
+/** Default dtype per device: f16 needs shader-f16 or CUDA; the CPU runs q4 faster than q4f16. */
+export function defaultDtype(device: Device): Dtype {
+  return device === 'cpu' ? 'q4' : 'q4f16';
+}
+
+export function engineInstalled(engineDir: string): boolean {
+  return fs.existsSync(
+    path.join(
+      engineDir,
+      'node_modules',
+      ...ENGINE_PACKAGE.split('/'),
+      'package.json'
+    )
+  );
+}
+
+async function loadRuntime(engineDir: string) {
+  // The engine folder first, then a copy next to the CLI (development installs).
+  const local = path.join(
+    engineDir,
+    'node_modules',
+    ...ENGINE_PACKAGE.split('/')
+  );
+  if (fs.existsSync(local)) {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(local, 'package.json'), 'utf8')
+    );
+    const entry =
+      pkg.exports?.['.']?.node?.import?.default ??
+      pkg.exports?.['.']?.node?.import ??
+      pkg.module;
+    return import(
+      pathToFileURL(
+        path.join(
+          local,
+          typeof entry === 'string' ? entry : 'dist/transformers.node.mjs'
+        )
+      ).href
+    );
+  }
+  try {
+    return await import(ENGINE_PACKAGE);
+  } catch {
+    throw new Error(
+      'The local engine is not installed. Run "recmp3 engine install" (about 400 MB, once).'
+    );
+  }
+}
+
+/**
+ * One model on one device. Calls run one at a time: a single GPU gains
+ * nothing from overlapping requests, and the queue keeps memory flat.
+ */
+export class CohereEngine {
+  device?: Device;
+  dtype?: Dtype;
+  readonly model: string;
+  private asr?: Pipeline;
+  private chain: Promise<unknown> = Promise.resolve();
+  private waiting = 0;
+  loadMs = 0;
+
+  constructor(private opts: EngineOptions) {
+    this.model = opts.model ?? COHERE_MODELS.nano;
+  }
+
+  get queued(): number {
+    return this.waiting;
+  }
+
+  /** Loads the model on the first device that works and warms it up. */
+  async load(): Promise<void> {
+    if (this.asr) return;
+    const t0 = performance.now();
+    const tjs = await loadRuntime(this.opts.engineDir);
+    tjs.env.cacheDir = this.opts.cacheDir;
+    if (process.platform === 'linux') pinNvidiaVulkan();
+    const errors: string[] = [];
+    for (const device of this.opts.devices ?? ['webgpu', 'cuda', 'cpu']) {
+      const dtype = this.opts.dtype ?? defaultDtype(device);
+      try {
+        const asr = await tjs.pipeline(
+          'automatic-speech-recognition',
+          this.model,
+          // transformers.js already keeps the decoder KV cache on the GPU. Forcing
+          // every output there is 8 % faster but breaks word timestamps, whose
+          // alignment logits must be read on the CPU (measured 24-12).
+          { device, dtype }
+        );
+        // A second of silence proves the device really runs the graph.
+        await asr(new Float32Array(16000), { language: 'en' });
+        this.asr = asr as Pipeline;
+        this.device = device;
+        this.dtype = dtype;
+        break;
+      } catch (err) {
+        errors.push(
+          `${device}/${dtype}: ${String(err).split('\n')[0].slice(0, 200)}`
+        );
+        log.debug(`engine: ${device} failed: ${String(err)}`);
+      }
+    }
+    if (!this.asr)
+      throw new Error(`No device could run the model. ${errors.join(' · ')}`);
+    this.loadMs = Math.round(performance.now() - t0);
+  }
+
+  transcribe(req: EngineRequest): Promise<EngineResult> {
+    this.waiting++;
+    const run = this.chain.then(async () => {
+      this.waiting--;
+      await this.load();
+      const t0 = performance.now();
+      const language =
+        req.language && COHERE_LANGUAGES.has(req.language)
+          ? req.language
+          : undefined;
+      const out = await (this.asr as Pipeline)(req.audio, {
+        ...(language ? { language } : {}),
+        transcript_mode: req.mode ?? 'verbatim',
+        ...(req.words ? { return_timestamps: 'word' } : {}),
+      });
+      const words: EngineWord[] | undefined = req.words
+        ? (out.chunks ?? []).map(
+            (c: { text: string; timestamp: [number, number] }) => ({
+              word: c.text,
+              startSec: c.timestamp[0],
+              endSec: c.timestamp[1],
+            })
+          )
+        : undefined;
+      return {
+        text: String(out.text ?? '').trim(),
+        language,
+        words,
+        durationSec: req.audio.length / 16000,
+        ms: Math.round(performance.now() - t0),
+      };
+    });
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  async dispose(): Promise<void> {
+    // biome-ignore lint/suspicious/noExplicitAny: runtime object.
+    await (this.asr as any)?.dispose?.();
+    this.asr = undefined;
+  }
+}
+
+/**
+ * On hybrid laptops and headless servers the Vulkan loader also tries the
+ * software (lavapipe) and integrated drivers, and Dawn may pick the wrong one.
+ * When the NVIDIA driver is present and the user set nothing, use only it.
+ */
+function pinNvidiaVulkan(): void {
+  if (process.env.VK_ICD_FILENAMES || process.env.VK_DRIVER_FILES) return;
+  for (const p of [
+    '/usr/share/vulkan/icd.d/nvidia_icd.json',
+    '/etc/vulkan/icd.d/nvidia_icd.json',
+  ]) {
+    if (fs.existsSync(p) && fs.existsSync('/dev/nvidia0')) {
+      process.env.VK_DRIVER_FILES = p;
+      process.env.VK_ICD_FILENAMES = p;
+      return;
+    }
+  }
+}
+
+/** Decodes a 16-bit PCM WAV buffer to 16 kHz mono float samples, or undefined if it is not one. */
+export function decodePcmWav(buf: Buffer): Float32Array | undefined {
+  if (
+    buf.length < 44 ||
+    buf.toString('ascii', 0, 4) !== 'RIFF' ||
+    buf.toString('ascii', 8, 12) !== 'WAVE'
+  )
+    return undefined;
+  let off = 12;
+  let fmt:
+    | { channels: number; rate: number; bits: number; format: number }
+    | undefined;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString('ascii', off, off + 4);
+    const len = buf.readUInt32LE(off + 4);
+    if (id === 'fmt ') {
+      fmt = {
+        format: buf.readUInt16LE(off + 8),
+        channels: buf.readUInt16LE(off + 10),
+        rate: buf.readUInt32LE(off + 12),
+        bits: buf.readUInt16LE(off + 22),
+      };
+    } else if (id === 'data') {
+      if (!fmt || fmt.format !== 1 || fmt.bits !== 16 || fmt.rate !== 16000)
+        return undefined;
+      // Streaming writers leave the size at 0 or 0xFFFFFFFF: read to the end.
+      const end =
+        len === 0 || len === 0xffffffff
+          ? buf.length
+          : Math.min(buf.length, off + 8 + len);
+      const frames = Math.floor((end - off - 8) / (2 * fmt.channels));
+      const out = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) {
+        let s = 0;
+        for (let c = 0; c < fmt.channels; c++)
+          s += buf.readInt16LE(off + 8 + 2 * (i * fmt.channels + c));
+        out[i] = s / fmt.channels / 32768;
+      }
+      return out;
+    }
+    off += 8 + len + (len & 1);
+  }
+  return undefined;
+}

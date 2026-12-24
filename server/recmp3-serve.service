@@ -1,0 +1,21 @@
+# Local speech recognition (Cohere Transcribe 2 Nano) as an OpenAI-compatible API.
+# Install: edit User, the node path and --host (a private-network IP), then
+#   sudo install -m 644 recmp3-serve.service /etc/systemd/system/ && sudo systemctl enable --now recmp3-serve
+# Needs `recmp3 engine install` once as that user. No auth: never bind a public interface.
+[Unit]
+Description=recmp3 serve: local speech recognition API
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/recmp3
+ExecStart=/home/ubuntu/opt/node-v25.9.0-linux-x64/bin/node dist/index.js serve --host 100.119.64.111 --port 8771
+Restart=on-failure
+RestartSec=5
+Nice=-2
+MemoryHigh=1200M
+MemoryMax=1600M
+
+[Install]
+WantedBy=multi-user.target

@@ -182,7 +182,13 @@ export async function transcribeFileLive(
   errors?: string;
 }> {
   const pcm = await decodeFile(path);
-  const seg = new Segmenter(segmenterOptions(opts.endpoints));
+  if (opts.endpoints[0]?.kind === 'cohere') {
+    // Cohere splits long audio at quiet points itself: skip the local VAD
+    // (8 of 17 s on a 191 s file, 24-12) and send pieces of up to 5 min.
+    const r = await transcribePieces(pcm, opts, onProgress);
+    if (!r.errors) return r;
+  }
+  const seg = new Segmenter(segmenterOptions(opts.endpoints, 'file'));
   const tr = new LiveTranscriber({
     endpoints: opts.endpoints,
     language: opts.language,
@@ -194,6 +200,72 @@ export async function transcribeFileLive(
     for (const u of seg.push(pcm.subarray(o, o + step))) tr.add(u);
   }
   for (const u of seg.flush()) tr.add(u);
+  tr.on('update', () => onProgress?.(tr.segments().length, tr.segmentCount));
+  await tr.drain();
+  return {
+    text: tr.committedText(),
+    segments: tr.segments(),
+    language: tr.language,
+    durationSec: pcm.length / SAMPLE_RATE,
+    errors: tr.lastError,
+  };
+}
+
+/** Cuts at the quietest 100 ms inside the last 20 s before each limit. */
+export function splitAtQuiet(
+  pcm: Int16Array,
+  maxSamples: number
+): Int16Array[] {
+  const out: Int16Array[] = [];
+  const win = SAMPLE_RATE / 10;
+  let start = 0;
+  while (pcm.length - start > maxSamples) {
+    const hi = start + maxSamples;
+    const lo = Math.max(start + win, hi - 20 * SAMPLE_RATE);
+    let best = hi;
+    let bestE = Number.POSITIVE_INFINITY;
+    for (let o = lo; o + win <= hi; o += win) {
+      let e = 0;
+      for (let i = o; i < o + win; i += 4) e += Math.abs(pcm[i]);
+      if (e < bestE) {
+        bestE = e;
+        best = o + win / 2;
+      }
+    }
+    out.push(pcm.subarray(start, best));
+    start = best;
+  }
+  out.push(pcm.subarray(start));
+  return out;
+}
+
+async function transcribePieces(
+  pcm: Int16Array,
+  opts: Omit<SessionOptions, 'source' | 'outputPath' | 'partials'>,
+  onProgress?: (done: number, total: number) => void
+) {
+  const tr = new LiveTranscriber({
+    endpoints: opts.endpoints,
+    language: opts.language,
+    vocabulary: opts.vocabulary,
+  });
+  tr.on('error', () => {});
+  let at = 0;
+  for (const [index, samples] of splitAtQuiet(
+    pcm,
+    300 * SAMPLE_RATE
+  ).entries()) {
+    const sec = samples.length / SAMPLE_RATE;
+    tr.add({
+      index,
+      startSec: at,
+      endSec: at + sec,
+      samples,
+      speechSec: sec,
+      speechDb: 0,
+    });
+    at += sec;
+  }
   tr.on('update', () => onProgress?.(tr.segments().length, tr.segmentCount));
   await tr.drain();
   return {
