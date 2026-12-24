@@ -1,27 +1,69 @@
 import { Command } from 'commander';
 import pc from 'picocolors';
 import { AgentContext } from './agent/context.js';
-import { runMcpServer } from './agent/mcp.js';
 import { toErrorPayload } from './agent/output.js';
-import { runCalibrate } from './commands/calibrate.js';
-import {
-  runConfigInit,
-  runConfigPath,
-  runConfigSet,
-  runConfigSetKey,
-  runConfigShow,
-} from './commands/config.js';
-import { runDoctor } from './commands/doctor.js';
-import { runEngine } from './commands/engine.js';
-import { runManifest } from './commands/manifest.js';
-import { listTemplates, runPrompt } from './commands/prompt.js';
-import { runRecord } from './commands/record.js';
-import { runRecover } from './commands/recover.js';
-import { runServe } from './commands/serve.js';
-import { runSources } from './commands/sources.js';
-import { runTranscribe } from './commands/transcribe.js';
 import { ExitCode, RecmpError } from './errors.js';
 import { initLogger } from './log.js';
+
+// Commands load on first use: Ink, React and the engine cost about a second
+// at start-up when every command is imported up front (Fable audit, 24-12).
+// biome-ignore lint/suspicious/noExplicitAny: any function shape.
+function lazy<F extends (...a: any[]) => any>(
+  load: () => Promise<F>
+): (...a: Parameters<F>) => Promise<Awaited<ReturnType<F>>> {
+  return async (...a) => (await load())(...a);
+}
+const runMcpServer = lazy(() =>
+  import('./agent/mcp.js').then((m) => m.runMcpServer)
+);
+const runCalibrate = lazy(() =>
+  import('./commands/calibrate.js').then((m) => m.runCalibrate)
+);
+const runDoctor = lazy(() =>
+  import('./commands/doctor.js').then((m) => m.runDoctor)
+);
+const runEngine = lazy(() =>
+  import('./commands/engine.js').then((m) => m.runEngine)
+);
+const runManifest = lazy(() =>
+  import('./commands/manifest.js').then((m) => m.runManifest)
+);
+const listTemplates = lazy(() =>
+  import('./commands/prompt.js').then((m) => m.listTemplates)
+);
+const runPrompt = lazy(() =>
+  import('./commands/prompt.js').then((m) => m.runPrompt)
+);
+const runRecord = lazy(() =>
+  import('./commands/record.js').then((m) => m.runRecord)
+);
+const runRecover = lazy(() =>
+  import('./commands/recover.js').then((m) => m.runRecover)
+);
+const runServe = lazy(() =>
+  import('./commands/serve.js').then((m) => m.runServe)
+);
+const runSources = lazy(() =>
+  import('./commands/sources.js').then((m) => m.runSources)
+);
+const runTranscribe = lazy(() =>
+  import('./commands/transcribe.js').then((m) => m.runTranscribe)
+);
+const runConfigInit = lazy(() =>
+  import('./commands/config.js').then((m) => m.runConfigInit)
+);
+const runConfigPath = lazy(() =>
+  import('./commands/config.js').then((m) => m.runConfigPath)
+);
+const runConfigSet = lazy(() =>
+  import('./commands/config.js').then((m) => m.runConfigSet)
+);
+const runConfigSetKey = lazy(() =>
+  import('./commands/config.js').then((m) => m.runConfigSetKey)
+);
+const runConfigShow = lazy(() =>
+  import('./commands/config.js').then((m) => m.runConfigShow)
+);
 
 const VERSION = '2.0.0';
 
@@ -279,7 +321,7 @@ program
   .option('--list-templates', 'List available templates')
   .action(async (file, opts) => {
     if (opts.listTemplates) {
-      listTemplates();
+      await listTemplates();
       return;
     }
     await handleError('prompt', () => runPrompt(file, opts, ctx));
