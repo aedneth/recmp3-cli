@@ -19,7 +19,8 @@ export interface TranscriptionResult {
   durationSec?: number;
   segments?: TranscriptionSegment[];
   raw: unknown;
-  provider: 'groq' | 'openai' | 'local-whisper';
+  /** `server` is your own OpenAI-compatible server (recmp3 serve). */
+  provider: 'groq' | 'openai' | 'local-whisper' | 'server';
   model: string;
   latencyMs: number;
 }

@@ -23,6 +23,7 @@ import { buildOutputPath, generateRecordingName } from '../output/filenames.js';
 import { writeTranscriptFiles } from '../output/writer.js';
 import { transcribeWithChunking } from '../transcription/chunking.js';
 import { createProvider, providerUploads } from '../transcription/registry.js';
+import type { TranscriptionResult } from '../transcription/types.js';
 import { runLiveRecorderTUI } from '../tui/live-recorder.js';
 import { type RecorderResult, runRecorderTUI } from '../tui/recorder.js';
 
@@ -270,22 +271,28 @@ async function transcribeRecording(
     (providerConfig.provider as { default: string }).default = opts.provider;
   }
 
-  if (providerUploads(providerConfig.provider.default)) {
-    await ensureUploadConsent(ctx);
-  }
-
   ctx.note(pc.cyan('  Transcribing...\n'));
-
-  const provider = await createProvider(providerConfig);
-  const transcription = await transcribeWithChunking(
-    provider,
-    {
-      audioPath,
-      language: opts.lang ?? config.transcription.defaultLanguage,
-      responseFormat: 'verbose_json',
-    },
-    config.transcription.chunking.chunkSeconds
-  );
+  // Your own server first, as in the live flow (this path serves --duration,
+  // --json and the MCP tool); the cloud provider only if it gives nothing.
+  let transcription =
+    config.provider.server?.baseUrl && !opts.provider
+      ? await viaOwnServer(audioPath, opts, config)
+      : undefined;
+  if (!transcription) {
+    if (providerUploads(providerConfig.provider.default)) {
+      await ensureUploadConsent(ctx);
+    }
+    const provider = await createProvider(providerConfig);
+    transcription = await transcribeWithChunking(
+      provider,
+      {
+        audioPath,
+        language: opts.lang ?? config.transcription.defaultLanguage,
+        responseFormat: 'verbose_json',
+      },
+      config.transcription.chunking.chunkSeconds
+    );
+  }
 
   let transcriptPath: string | undefined;
   if (config.output.saveTranscriptToFile) {
@@ -429,4 +436,40 @@ async function recordLive(
   ctx.note(pc.gray(`  ${audioPath}\n`));
   if (result.errors)
     ctx.note(pc.yellow(`  Some phrases failed: ${result.errors}\n`));
+}
+
+async function viaOwnServer(
+  audioPath: string,
+  opts: RecordOptions,
+  config: RecmpConfig
+): Promise<TranscriptionResult | undefined> {
+  const { buildEndpoints, resolveLanguage, vocabulary } = await import(
+    '../live/setup.js'
+  );
+  const { transcribeFileLive } = await import('../live/session.js');
+  const endpoints = (await buildEndpoints(config)).filter(
+    (e) => e.name === 'server'
+  );
+  if (!endpoints.length || endpoints[0].down) return undefined;
+  const t0 = Date.now();
+  const r = await transcribeFileLive(audioPath, {
+    endpoints,
+    language: resolveLanguage(opts.lang, config),
+    vocabulary: vocabulary(config),
+  });
+  if (r.errors && !r.text) return undefined;
+  return {
+    text: r.text,
+    provider: 'server',
+    model: endpoints[0].model,
+    language: r.language,
+    durationSec: r.durationSec,
+    latencyMs: Date.now() - t0,
+    segments: r.segments.map((g) => ({
+      startSec: g.startSec,
+      endSec: g.endSec,
+      text: g.text,
+    })),
+    raw: r,
+  };
 }
