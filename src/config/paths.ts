@@ -50,5 +50,11 @@ function appPaths() {
   };
 }
 
-export const paths = appPaths();
+/** RECMP3_CONFIG_DIR moves the config folder on every platform (tests, portable setups). */
+function withOverrides(p: ReturnType<typeof appPaths>) {
+  const dir = process.env.RECMP3_CONFIG_DIR;
+  return dir ? { ...p, config: dir } : p;
+}
+
+export const paths = withOverrides(appPaths());
 export const configFilePath = join(paths.config, 'config.json');

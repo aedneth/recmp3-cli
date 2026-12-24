@@ -133,7 +133,7 @@ describe('learnCorrections', () => {
 
   it('writes safe swaps to vocabulary.txt once', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'recmp3-vocab-'));
-    vi.stubEnv('XDG_CONFIG_HOME', dir);
+    vi.stubEnv('RECMP3_CONFIG_DIR', join(dir, 'recmp3'));
     vi.resetModules();
     const { learnCorrections, vocabularyFile } = await import(
       '../../src/live/vocabulary.js'
