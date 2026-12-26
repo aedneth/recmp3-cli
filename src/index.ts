@@ -112,7 +112,7 @@ program
     '--system',
     'Record what the computer is playing (default output monitor)'
   )
-  .option('--raw', 'Skip the polish pass (Whisper text as is)')
+  .option('--raw', 'Skip the polish pass (raw transcript as is)')
   .option('--legacy', 'Use the old record-then-transcribe path')
   .option('--mp3', 'Save as MP3 instead of WAV (post-processing)')
   .option(

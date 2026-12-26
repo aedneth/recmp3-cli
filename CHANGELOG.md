@@ -37,6 +37,7 @@ Your own engine. recmp3 runs Cohere Transcribe 2 Nano (open weights, Apache 2.0)
 - On near-silence the decoder could loop («tú eres tú eres…») up to the token limit; tokens are capped per window and loops collapsed.
 - A config file with one invalid field was replaced entirely by defaults; now only that field is dropped, with a warning.
 - `engine bench` with no files printed `NaNx`; `engine status` said installed for any runtime version.
+- `RECMP3_CONFIG_DIR` moves the config folder on every platform (tests no longer assume Linux paths).
 
 ## [2.0.0] — 2026-12-17
 

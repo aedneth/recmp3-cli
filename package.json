@@ -1,7 +1,7 @@
 {
   "name": "recmp3-cli",
   "version": "2.1.0",
-  "description": "Record audio, transcribe with AI, output developer-ready prompts — for humans and AI agents, from a single terminal command.",
+  "description": "Dictate from the terminal: live transcription on your own GPU (Cohere Transcribe 2, open weights) or in the cloud (Groq, OpenAI), with JSON output and an MCP server for AI agents.",
   "type": "module",
   "bin": {
     "recmp3": "dist/index.js"
@@ -64,6 +64,11 @@
     "audio",
     "recording",
     "transcription",
+    "speech-to-text",
+    "dictation",
+    "cohere",
+    "webgpu",
+    "onnx",
     "whisper",
     "groq",
     "developer-tools",

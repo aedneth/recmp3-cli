@@ -21,8 +21,8 @@ power cut costs you at most the last few seconds (see [`recover`](#recmp3-recove
 ## What it does
 
 - **Records** audio with pause/resume using an Ink TUI (runs in your current terminal — no popup windows)
-- **Transcribes live**: voice activity detection (Silero v5, pure TypeScript, no native deps) cuts the audio into phrases, and each phrase is transcribed while you speak. Silence is never sent, so Whisper cannot invent text on it
-- **Fails over** between a self-hosted Whisper server, Groq `whisper-large-v3` / `-turbo` and OpenAI, parking an endpoint whose quota ran out
+- **Transcribes live**: voice activity detection (Silero v5, pure TypeScript, no native deps) cuts the audio into phrases, and each phrase is transcribed while you speak. Silence is never sent, so the model cannot invent text on it
+- **Fails over** between your own server (`recmp3 serve`), Groq and OpenAI, parking an endpoint whose quota ran out and retrying failed phrases before the transcript is final
 - **Cleans up** the text: vocabulary replacement, a safe LLM polish (raw text always kept next to it), clipboard on stop
 - **Protects your recordings**: the WAV header is refreshed every 2 s and the running transcript is journaled to `<name>.partial.txt`
 - **Formats** output with 7 developer templates: `claude-code`, `prd`, `bug`, `meeting-notes`, `todo`, `commit-message`, `raw`
@@ -30,6 +30,57 @@ power cut costs you at most the last few seconds (see [`recover`](#recmp3-recove
 - **Agent-native:** global `--json` envelopes, `--yes`, deterministic exit codes, stdin/stdout piping, a discoverable `manifest`, and an MCP server — see [Agent & scripting use](#agent--scripting-use)
 - **Local option:** `--provider local-whisper` transcribes on-device via whisper.cpp (no upload)
 - **Own speech server:** `recmp3 serve` runs Cohere Transcribe 2 Nano (open weights, Apache 2.0) on any GPU through WebGPU, or on the CPU, behind an OpenAI-compatible API — see [Self-hosted engine](#self-hosted-engine)
+
+## How fast and how accurate
+
+Measured on one laptop GPU (NVIDIA RTX 4050, 6 GB) with real dictation, comparing v2.1 (Cohere Transcribe 2 Nano) with what recmp3 did before. The recordings are private, so these exact numbers cannot be re-run by others; [How it is tested](#how-it-is-tested) shows how to measure the same things on your own audio.
+
+**Speed**
+
+| What you wait for | Before | v2.1 |
+|---|---|---|
+| The server transcribing one spoken phrase | 376 ms | 246 ms |
+| Final text of a phrase after you stop talking, while dictating | 1.8 s | 0.5 s |
+| Text in your clipboard after you press Enter | 0.9 s | 0.3 s |
+| A 31-minute recording | 53 s | 36 s |
+| `recmp3` starting up | 1.06 s | 0.09 s |
+
+The first and fourth rows compare engines: Whisper large-v3-turbo against Cohere 2 Nano, on 60 phrases and 31 minutes of Spanish dictation. The two live rows compare the live pipeline before and after v2.1's changes on the same engine, by playing a recording into a live session at real speed (median per phrase): when you pause, the last preview already holds the phrase and becomes its final text. The last row is the CLI itself. Upload time to a server on another machine is not included; on a slow network it can add more than all of the above.
+
+**Accuracy**
+
+| On 8 hand-corrected notes (22 min, Spanish and English, one speaker) | v2.0 (Whisper large-v3) | v2.1 (Cohere 2 Nano) |
+|---|---|---|
+| Spanish: words wrong (word error rate) | 7.3 % | 8.1 % |
+| English: words wrong | 1.4 % | 0.8 % |
+| Names and product terms written right | 31 of 40 | 32 of 40 |
+| Words that were never said | 9 | 0 |
+| 9 minutes of background noise sent as one file, without the voice detector | 32 invented words | 0 words |
+
+"Words wrong" counts every replaced, missing or extra word against a transcript corrected by hand. Filler sounds (eh, mmm) are left out on both sides, and both runs went through the same vocabulary pass. Whisper's numbers come from v2.0's live path (phrase by phrase, with the vocabulary prompt); Cohere's from sending each note whole. In the live path the voice detector never sends noise, so Whisper writes nothing there either; the last row shows what each model does when it does get noise. Eight notes is a small sample: read it as about the same accuracy, Spanish a little behind and English a little ahead, with no invented text and no daily quota.
+
+## How it is tested
+
+**Automated, on every push.** `npm test` runs 217 unit tests (vitest). GitHub Actions runs them on Linux, macOS and Windows with Node 20, 22 and 24, together with the type check, the linter, `npm audit` and the build. They cover, among others:
+
+- the voice detector that cuts speech into phrases, using Silero's real weights;
+- the Cohere engine's guards: repetition loops, language codes, audio too short to transcribe;
+- the vocabulary and polish rules (the polish is never allowed to add names or markdown);
+- loading and repairing the config file, so one bad field never wipes the rest;
+- recovering a recording after a crash or power cut;
+- the JSON envelopes, exit codes and MCP server that agents rely on.
+
+**On real hardware, by hand.** These need a GPU, a microphone or private audio, so they are not in CI. Each one runs on your own machine and recordings:
+
+| Command | What it tells you |
+|---|---|
+| `recmp3 engine bench a.wav b.wav` | How fast the engine runs on your device, per file and in total (times real time) |
+| `npx tsx scripts/simulate-live.ts rec.wav 60` | Plays a recording into a live session at real speed and reports how long each phrase waits for its final text |
+| `npx tsx scripts/eval-text/score.mts <run>` | Word error rate, names, invented words and noise against your own hand-corrected transcripts (setup in the script's header) |
+| `npx tsx scripts/eval-vad/eval.mts` | The TypeScript voice detector against the reference Silero model |
+| `recmp3 doctor` | Microphone, ffmpeg, keys, and whether your server answers and on which device |
+
+The server's limits (token, file size, bad or hostile input, a client hanging up) were also checked by hand against a running `recmp3 serve`.
 
 ## Requirements
 
@@ -51,12 +102,14 @@ cd recmp3-cli
 npm install && npm run build && npm link
 ```
 
-Then set your API key:
+Then choose how to transcribe. On your own GPU or CPU, with no account and no upload:
 
 ```bash
-echo 'export GROQ_API_KEY=gsk_...' >> ~/.bashrc
-source ~/.bashrc
+recmp3 engine install                               # one time, about 370 MB
+recmp3 config set provider.server.baseUrl local
 ```
+
+Or in the cloud: put a free Groq key in `GROQ_API_KEY` (in your shell profile), or run `recmp3 config set-key groq`.
 
 Verify the install:
 
@@ -82,7 +135,7 @@ Options:
   --lang <code>            Force language code (e.g. es, en)
   --source <id>            Audio source id, or "auto" for the best physical mic
   --system                 Record system audio: the monitor of the current default output
-  --raw                    Skip the polish pass (the raw Whisper text is always kept anyway)
+  --raw                    Skip the polish pass (the raw transcript is always kept anyway)
   --legacy                 Old record-then-transcribe path
   --duration <seconds>     Headless: record N seconds then stop (no TUI)
   --no-tui                 Force headless capture (record until Ctrl+C)
@@ -258,9 +311,10 @@ Config file location:
 
 ### Vocabulary
 
-Names and terms Whisper keeps getting wrong go in `vocabulary.txt` next to `config.json`
-(`~/.config/recmp3/vocabulary.txt` on Linux), one per line. They steer Whisper through its
-prompt and drive a deterministic replacement pass. After a colon, list the known
+Names and terms the model keeps getting wrong go in `vocabulary.txt` next to `config.json`
+(`~/.config/recmp3/vocabulary.txt` on Linux), one per line. They drive a deterministic
+replacement pass; with a Whisper provider they also steer it through its prompt (Cohere takes
+no prompt). After a colon, list the known
 mishearings; those are always replaced by the term. `#` starts a comment.
 
 ```
@@ -295,7 +349,7 @@ OpenAI alone still works.
 
 After transcription, a polish pass fixes punctuation, accents, cut words and vocabulary. It is
 constrained: a deterministic vocabulary stage always runs offline, and the LLM stage only makes
-changes that pass a diff-level guard (no invented names, no markdown). **The raw Whisper text is
+changes that pass a diff-level guard (no invented names, no markdown). **The raw transcript is
 always kept** as `<name>.raw.txt` when polish changed anything.
 
 - Off for one run: `--raw`
@@ -311,6 +365,7 @@ Environment variables override config file values:
 | `GROQ_API_KEY` | Groq API key |
 | `OPENAI_API_KEY` | OpenAI API key |
 | `RECMP3_SERVER_TOKEN` | Token of your own `recmp3 serve --token-file` server (or `recmp3 config set-key server`) |
+| `RECMP3_CONFIG_DIR` | Use this folder for `config.json` and `vocabulary.txt` instead of the platform default |
 | `RECMP3_ENGINE_DIR` | Where `recmp3 engine install` puts the runtime and model (default `~/.local/share/recmp3/engine`) |
 | `RECMP3_PROVIDER` | `groq` or `openai` |
 | `RECMP3_MODEL` | Override transcription model |
@@ -329,6 +384,7 @@ Environment variables override config file values:
 
 | Provider | Default model | Max file size | Upload |
 |---|---|---|---|
+| Own server (`recmp3 serve`) | `cohere-transcribe-2.0-nano` | 200 MB per request (`--max-mb`) | only to your own machine |
 | Groq | `whisper-large-v3-turbo` | 25 MB | yes |
 | OpenAI | `whisper-1` | 25 MB | yes |
 | local-whisper | whisper.cpp GGML model | unlimited | **no (on-device)** |
@@ -361,7 +417,7 @@ recmp3 asks the server which engine it runs. With Cohere it sends no Whisper pro
 
 The API follows OpenAI's `/v1/audio/transcriptions` (`json`, `text`, `verbose_json`, `timestamp_granularities[]=word`) plus `transcript_mode=clean|verbatim`, so other tools can use it too. `GET /health` reports the device and speed. `server/recmp3-serve.service` is a systemd unit.
 
-Measured on an RTX 4050 Laptop (6 GB), same 60 phrases and 31 min of real Spanish dictation:
+By device, on an RTX 4050 Laptop (6 GB), same 60 phrases and 31 min of real Spanish dictation (see also [How fast and how accurate](#how-fast-and-how-accurate)):
 
 | Engine | Median phrase | Speed on long audio |
 |---|---|---|
@@ -371,7 +427,7 @@ Measured on an RTX 4050 Laptop (6 GB), same 60 phrases and 31 min of real Spanis
 | faster-whisper large-v3-turbo | 376 ms | 35x |
 | faster-whisper large-v3 | 611 ms | 7x |
 
-**Live:** previews come every 0.8 s, and when you pause, the preview already holds the phrase, so its final text lands about 0.5 s after you stop speaking (1.8 s before). From Enter to text in the clipboard: about 0.3 s. Measured with `scripts/simulate-live.ts`, which plays a recording into a live session at real speed.
+**Live:** previews come every 0.8 s, and when you pause the preview usually already holds the whole phrase, so it becomes the final text without a second request.
 
 With a Cohere server, a file goes in pieces of up to 5 minutes cut at quiet points and gets no Whisper prompt (the model takes none; vocabulary is applied after). A 191 s file takes about 8 s end to end, against 24 s with large-v3. On silence it returns nothing, where Whisper writes «Gracias por ver el video».
 

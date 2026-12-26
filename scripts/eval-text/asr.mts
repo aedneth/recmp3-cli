@@ -3,7 +3,7 @@
  * opinion for reviewing references or as a variant to score.
  *
  *   npx tsx scripts/eval-text/asr.mts <run> groq <model> [--lang es] [--prompt-vocab] [note ...]
- *   npx tsx scripts/eval-text/asr.mts <run> homelab <turbo|v3> [--lang es] [--prompt-vocab] [note ...]
+ *   npx tsx scripts/eval-text/asr.mts <run> homelab <turbo|v3|model> [--lang es] [--mode clean|verbatim] [--prompt-vocab] [note ...]
  *
  * One request per note (each counts against the Groq daily quota). `homelab`
  * reads `baseUrl turboId v3Id` from ~/.cache/recmp3-dev/homelab-endpoint.txt.
@@ -26,8 +26,13 @@ const argv = process.argv.slice(2);
 const langAt = argv.indexOf('--lang');
 const lang = langAt >= 0 ? argv[langAt + 1] : undefined;
 const promptVocab = argv.includes('--prompt-vocab');
+const modeAt = argv.indexOf('--mode');
+const mode = modeAt >= 0 ? argv[modeAt + 1] : undefined;
 const pos = argv.filter(
-  (a, i) => !a.startsWith('--') && (langAt < 0 || i !== langAt + 1)
+  (a, i) =>
+    !a.startsWith('--') &&
+    (langAt < 0 || i !== langAt + 1) &&
+    (modeAt < 0 || i !== modeAt + 1)
 );
 const [run, where, modelArg, ...only] = pos;
 if (!run || !where || !modelArg) {
@@ -74,6 +79,7 @@ for (const n of set.filter((x) => !only.length || only.includes(x.name))) {
   form.append('response_format', 'verbose_json');
   form.append('temperature', '0');
   if (lang) form.append('language', lang);
+  if (mode) form.append('transcript_mode', mode);
   if (promptVocab && vocab.length)
     form.append('prompt', `${vocab.slice(0, 40).join(', ')}.`);
   const t0 = Date.now();
