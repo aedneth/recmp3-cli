@@ -43,7 +43,7 @@ npm run lint       # Biome lint + format check
 npm test           # Run vitest suite
 ```
 
-**Requirements:** Node.js ≥ 20, ffmpeg ≥ 4.4, a Groq API key (`GROQ_API_KEY` env var).
+**Requirements:** Node.js ≥ 20 and ffmpeg ≥ 4.4. The unit tests need no key and no GPU. To try recordings by hand you need one way to transcribe: `recmp3 engine install` (own engine), or a Groq API key in `GROQ_API_KEY`.
 
 ## Commit convention
 

@@ -90,7 +90,14 @@ export GROQ_API_KEY=gsk_...          # env var (highest precedence), or
 recmp3 config set-key groq --key gsk_...   # store in the OS keychain
 ```
 
-For fully local, no-upload transcription, point recmp3 at a whisper.cpp build:
+For fully local, no-upload transcription, the recommended path is recmp3's own engine (Cohere Transcribe 2 on your GPU, or the CPU):
+
+```bash
+recmp3 engine install
+recmp3 config set provider.server.baseUrl local   # starts the engine on first use
+```
+
+A whisper.cpp build also works:
 
 ```bash
 export RECMP3_WHISPER_BIN=/usr/local/bin/whisper-cli
